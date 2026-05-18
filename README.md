@@ -1,5 +1,37 @@
 # BD26_Project_T3_B
 
+## Setup
+ 
+1. Clone the repo and add the taxi data (not included):
+```bash
+git clone <your-repo> && cd bd26_project_t3_b
+cp -r /path/to/taxi_log ./taxi_log
+```
+ 
+2. Start all services:
+```bash
+docker compose up -d --build
+```
+ 
+3. Submit the Flink job:
+```bash
+docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
+```
+ 
+## Troubleshooting
+ 
+**Producer not starting** — restart after Kafka is ready:
+```bash
+docker compose restart producer
+```
+ 
+**Topic not created** — check `docker logs kafka-init`, if it failed create it manually:
+```bash
+docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
+  --topic taxi.location --bootstrap-server localhost:9092 \
+  --partitions 20 --replication-factor 1
+```
+
 
 
 ## Getting started
