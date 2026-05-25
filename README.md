@@ -28,7 +28,7 @@ docker compose restart producer
 **Topic not created** — check `docker logs kafka-init`, if it failed create it manually:
 ```bash
 docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
-  --topic taxi.location --bootstrap-server localhost:9092 \
+  --topic taxi_location --bootstrap-server localhost:9092 \
   --partitions 20 --replication-factor 1
 ```
 

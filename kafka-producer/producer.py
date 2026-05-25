@@ -26,7 +26,7 @@ from kafka import KafkaProducer
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-KAFKA_TOPIC   = "taxi-locations"
+KAFKA_TOPIC   = "taxi_locations"
 KAFKA_SERVER  = "localhost:9092"
 DATASET_FOLDER = r"C:\Users\User\Downloads\Big Data\BigDataTaxiProject\Datasets\T-drive Taxi Trajectories\release\taxi_log_2008_by_id"
 

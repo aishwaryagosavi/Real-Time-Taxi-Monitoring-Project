@@ -12,7 +12,7 @@ Operators:
   7. Notify once if leaving area   (> 10 km from Forbidden City)
   8. Discard if outside 15 km
 
-Input Kafka topic  : taxi-locations
+Input Kafka topic  : taxi_locations
 Output Kafka topics: dashboard-aggregates, dashboard-locations, dashboard-alerts
 
 Run:
@@ -58,7 +58,7 @@ from pyflink.datastream.window import TumblingProcessingTimeWindows
 # Config
 # ---------------------------------------------------------------------------
 KAFKA_BROKER        = "localhost:9092"
-TOPIC_INPUT         = "taxi-locations"
+TOPIC_INPUT         = "taxi_locations"
 TOPIC_AGG           = "dashboard-aggregates"
 TOPIC_LOC           = "dashboard-locations"
 TOPIC_ALERTS        = "dashboard-alerts"
@@ -289,7 +289,7 @@ def build_pipeline():
         properties=props,
     )
     consumer.set_start_from_latest()
-    raw_stream = env.add_source(consumer, "Kafka: taxi-locations")
+    raw_stream = env.add_source(consumer, "Kafka: taxi_locations")
 
     # Stateful processing keyed by taxi_id
     processed = (
