@@ -6,13 +6,15 @@ Operator assignments:
   Op2 - Calculate average speed      → Anton
   Op3 - Calculate distance           → Anton
   Op4 - Store to Redis               → Mazhar
-  Op5 - Propagate info to dashboard  → Nimisha Jethva
-  Op5b- Propagate location every 5s  → Aishwarya
-  Op6 - Notify if speeding           → Teammate
+  Op5 - Propagate info to dashboard  → Nimisha
+  Op5b- Propagate location every 5s  → Nimisha
+  Op6 - Notify if speeding           → Aishwarya
   Op7 - Notify if leaving area       → Divya
   Op8 - Discard outside 15km        → Divya
 Run:
   docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
+Inspect Results:
+  docker logs -f flink-taskmanager
 """
 import json
 import math
