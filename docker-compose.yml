@@ -73,5 +73,13 @@ services:
     volumes:
       - ./flink-job:/opt/flink-job
 
+  redis:
+      image: redis:7
+      container_name: redis
+      ports:
+        - "6379:6379"
+      restart: unless-stopped
+
+
 volumes:
   kafka-data:
