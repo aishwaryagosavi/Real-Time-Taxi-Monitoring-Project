@@ -1,7 +1,7 @@
 import json, time
 from itertools import groupby
 from confluent_kafka import Producer, KafkaException
-from config import KAFKA_BROKER, KAFKA_TOPIC, TAXI_LOG_DIR, SPEED_MULTIPLIER
+from config import KAFKA_BROKER, KAFKA_TOPIC, TAXI_LOG_DIR, SPEED_MULTIPLIER, NUM_TAXIS
 from reader import read_locations
 
 def wait_for_kafka(broker, retries=20, delay=5):
@@ -41,23 +41,39 @@ if __name__ == "__main__":
 import os
 from datetime import datetime
 
-def read_locations(directory):
+def read_locations(directory, num_taxis=None):
     records = []
+    taxi_ids_seen = set()
+
     for filename in os.listdir(directory):
         if not filename.endswith(".txt"):
             continue
+
         filepath = os.path.join(directory, filename)
         with open(filepath) as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
+
                 parts = line.split(",")
+                taxi_id = parts[0]
+
+                # filter taxis early
+                if num_taxis is not None:
+                    if taxi_id not in taxi_ids_seen:
+                        if len(taxi_ids_seen) >= num_taxis:
+                            continue
+                        taxi_ids_seen.add(taxi_id)
+                    elif taxi_id not in taxi_ids_seen:
+                        continue
+
                 records.append({
-                    "taxi_id":   parts[0],
+                    "taxi_id": taxi_id,
                     "timestamp": datetime.fromisoformat(parts[1]),
-                    "lon":       float(parts[2]),
-                    "lat":       float(parts[3])
+                    "lon": float(parts[2]),
+                    "lat": float(parts[3])
                 })
+
     records.sort(key=lambda r: r["timestamp"])
     return records

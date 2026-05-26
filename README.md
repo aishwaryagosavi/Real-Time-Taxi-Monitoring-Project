@@ -18,7 +18,7 @@ docker compose up -d --build
 3. Submit the Flink job:
 
 ```bash
-docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
+docker exec flink-jobmanager flink run -d -py /opt/flink-job/job.py
 ```
 
 ---
@@ -62,7 +62,7 @@ docker compose restart producer
 ### View Kafka topic messages for taxi_location
 
 ```bash
-docker exec -it kafka kafka-console-consumer.sh \
+docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 \
   --topic taxi_location \
   --from-beginning

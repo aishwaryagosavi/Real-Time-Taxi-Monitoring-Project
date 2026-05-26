@@ -7,10 +7,10 @@ Operator assignments:
   Op3 - Calculate distance           → Anton
   Op4 - Store to Redis               → Mazhar
   Op5 - Propagate info to dashboard  → Nimisha
-  Op5b- Propagate location every 5s  → Nimisha
-  Op6 - Notify if speeding           → Aishwarya
+  Op5b- Propagate location every 5s  → Aishwarya
+  Op6 - Notify if speeding           → Divya
   Op7 - Notify if leaving area       → Divya
-  Op8 - Discard outside 15km        → Divya
+  Op8 - Discard outside 15km         → Divya
 Run:
   docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
 Inspect Results:
@@ -204,105 +204,105 @@ class CalculateDistanceOperator(KeyedProcessFunction):
 #         return value
 
 
-# # ===========================================================================
-# # Op5 — Propagate information to dashboard (Nimisha Jethva)
-# # ===========================================================================
-# class PropagateInfoToDashboard(ProcessWindowFunction):
-#     """
-#     Tumbling 5-second window over ALL taxis.
-#     Calculates:
-#       - Amount of all currently driving taxis
-#       - Overall distance covered by all taxis
-#     Forwards aggregated data to dashboard every 5 seconds.
-#     """
+# ===========================================================================
+# Op5 — Propagate information to dashboard (Nimisha Jethva)
+# ===========================================================================
+class PropagateInfoToDashboard(ProcessWindowFunction):
+    """
+    Tumbling 5-second window over ALL taxis.
+    Calculates:
+      - Amount of all currently driving taxis
+      - Overall distance covered by all taxis
+    Forwards aggregated data to dashboard every 5 seconds.
+    """
 
-#     def process(self, key, context, elements):
-#         seen = {}
-#         for s in elements:
-#             e = json.loads(s)
-#             taxi_id = e.get("taxi_id")
-#             if taxi_id:
-#                 seen[taxi_id] = e
+    def process(self, key, context, elements):
+        seen = {}
+        for s in elements:
+            e = json.loads(s)
+            taxi_id = e.get("taxi_id")
+            if taxi_id:
+                seen[taxi_id] = e
 
-#         active_taxis   = len(seen)
-#         total_distance = sum(
-#             float(e.get("overall_distance", 0)) for e in seen.values()
-#         )
+        active_taxis   = len(seen)
+        total_distance = sum(
+            float(e.get("overall_distance", 0)) for e in seen.values()
+        )
 
-#         print(f"[Op5] Active taxis: {active_taxis}, "
-#               f"Total distance: {total_distance:.2f} km")
+        # print(f"[Op5] Active taxis: {active_taxis}, "
+        #       f"Total distance: {total_distance:.2f} km")
 
-#         yield json.dumps({
-#             "type":           "aggregate",
-#             "active_taxis":   active_taxis,
-#             "total_distance": round(total_distance, 2),
-#             "window_end":     context.window().end,
-#         })
-
-
-# # ===========================================================================
-# # Op5b — Propagate location to dashboard (Aishwarya)
-# # ===========================================================================
-# class PropagateLocationOperator(KeyedProcessFunction):
-#     """
-#     Forwards the location of each taxi every 5 seconds.
-#     All location updates in between are skipped.
-#     """
-
-#     def open(self, runtime_context):
-#         self.last_sent_ts = runtime_context.get_state(
-#             ValueStateDescriptor("last_sent_ts", Types.LONG()))
-
-#     def process_element(self, record_str, ctx):
-#         record = json.loads(record_str)
-#         taxi   = record["taxi_id"]
-#         lat    = record["lat"]
-#         lon    = record["lon"]
-
-#         current_ts = int(datetime.fromisoformat(record["timestamp"]).timestamp())
-#         last_ts    = self.last_sent_ts.value()
-
-#         if last_ts is None or (current_ts - last_ts) >= 5:
-#             self.last_sent_ts.update(current_ts)
-#             print(f"[Op5b] Taxi {taxi} location: lat={lat}, lon={lon}")
-#             yield json.dumps({
-#                 "type":      "location",
-#                 "taxi_id":   taxi,
-#                 "lat":       lat,
-#                 "lon":       lon,
-#                 "timestamp": record["timestamp"]
-#             })
+        yield json.dumps({
+            "type":           "aggregate",
+            "active_taxis":   active_taxis,
+            "total_distance": round(total_distance, 2),
+            "window_end":     context.window().end,
+        })
 
 
-# # ===========================================================================
-# # Op6/7/8 — Notify speeding, zone violations, discard (Divya)
-# # ===========================================================================
-# def notify_and_filter(record):
-#     try:
-#         data      = json.loads(record)
-#         taxi_id   = data.get("taxi_id")
-#         lat       = float(data.get("lat", 0))
-#         lon       = float(data.get("lon", 0))
-#         speed_kmh = float(data.get("speed", 0))
+# ===========================================================================
+# Op5b — Propagate location to dashboard (Aishwarya)
+# ===========================================================================
+class PropagateLocationOperator(KeyedProcessFunction):
+    """
+    Forwards the location of each taxi every 5 seconds.
+    All location updates in between are skipped.
+    """
 
-#         # Op6 — Notify if speeding
-#         if speed_kmh > SPEED_LIMIT:
-#             print(f"[Op6] SPEEDING: Taxi {taxi_id} at {speed_kmh:.2f} km/h")
+    def open(self, runtime_context):
+        self.last_sent_ts = runtime_context.get_state(
+            ValueStateDescriptor("last_sent_ts", Types.LONG()))
 
-#         # Op7/8 — Check distance from Forbidden City
-#         distance = haversine(
-#             (FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
+    def process_element(self, record_str, ctx):
+        record = json.loads(record_str)
+        taxi   = record["taxi_id"]
+        lat    = record["lat"]
+        lon    = record["lon"]
 
-#         if distance > DISCARD_RADIUS_KM:
-#             print(f"[Op8] DISCARD: Taxi {taxi_id} is {distance:.1f} km from FC")
-#             return None
-#         elif distance > WARNING_RADIUS_KM:
-#             print(f"[Op7] WARNING: Taxi {taxi_id} is {distance:.1f} km from FC")
+        current_ts = int(datetime.fromisoformat(record["timestamp"]).timestamp())
+        last_ts    = self.last_sent_ts.value()
 
-#     except Exception as e:
-#         print(f"Error: {e}")
+        if last_ts is None or (current_ts - last_ts) >= 5:
+            self.last_sent_ts.update(current_ts)
+#            print(f"[Op5b] Taxi {taxi} location: lat={lat}, lon={lon}")
+            yield json.dumps({
+                "type":      "location",
+                "taxi_id":   taxi,
+                "lat":       lat,
+                "lon":       lon,
+                "timestamp": record["timestamp"]
+            })
 
-#     return record
+
+# ===========================================================================
+# Op6/7/8 — Notify speeding, zone violations, discard (Divya)
+# ===========================================================================
+def notify_and_filter(record):
+    try:
+        data      = json.loads(record)
+        taxi_id   = data.get("taxi_id")
+        lat       = float(data.get("lat", 0))
+        lon       = float(data.get("lon", 0))
+        speed_kmh = float(data.get("speed", 0))
+
+        # Op6 — Notify if speeding
+        if speed_kmh > SPEED_LIMIT:
+            print(f"[Op6] SPEEDING: Taxi {taxi_id} at {speed_kmh:.2f} km/h")
+
+        # Op7/8 — Check distance from Forbidden City
+        distance = haversine(
+            (FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
+
+        if distance > DISCARD_RADIUS_KM:
+            print(f"[Op8] DISCARD: Taxi {taxi_id} is {distance:.1f} km from FC")
+            return None
+        elif distance > WARNING_RADIUS_KM:
+            print(f"[Op7] WARNING: Taxi {taxi_id} is {distance:.1f} km from FC")
+
+    except Exception as e:
+        print(f"Error: {e}")
+
+    return record
 
 
 def main():
@@ -345,33 +345,33 @@ def main():
     # avg_speed_stream.map(WriteAvgToRedis(), output_type=Types.STRING())
     # distance_stream.map(WriteDistanceToRedis(), output_type=Types.STRING())
 
-    # # Op5 — Propagate info to dashboard (Nimisha)
-    # agg_stream = (distance_stream
-    #     .key_by(lambda msg: "all")
-    #     .window(TumblingProcessingTimeWindows.of(
-    #         Time.seconds(LOCATION_WINDOW_SEC)))
-    #     .process(PropagateInfoToDashboard(), output_type=Types.STRING())
-    # )
+    # Op5 — Propagate info to dashboard (Nimisha)
+    agg_stream = (distance_stream
+        .key_by(lambda msg: "all")
+        .window(TumblingProcessingTimeWindows.of(
+            Time.seconds(LOCATION_WINDOW_SEC)))
+        .process(PropagateInfoToDashboard(), output_type=Types.STRING())
+    )
 
-    # # Op5b — Propagate location every 5s (Aishwarya)
-    # location_stream = (speed_stream
-    #     .key_by(lambda msg: json.loads(msg)["taxi_id"])
-    #     .process(PropagateLocationOperator(), output_type=Types.STRING())
-    # )
+    # Op5b — Propagate location every 5s (Aishwarya)
+    location_stream = (speed_stream
+        .key_by(lambda msg: json.loads(msg)["taxi_id"])
+        .process(PropagateLocationOperator(), output_type=Types.STRING())
+    )
 
-    # # Op6/7/8 — Notify speeding/zone, discard (Divya)
-    # filtered_stream = (speed_stream
-    #     .map(notify_and_filter, output_type=Types.STRING())
-    #     .filter(lambda x: x is not None)
-    # )
+    # Op6/7/8 — Notify speeding/zone, discard (Divya)
+    filtered_stream = (speed_stream
+        .map(notify_and_filter, output_type=Types.STRING())
+        .filter(lambda x: x is not None)
+    )
 
     # Print all outputs for feedback
     speed_stream.print()
     avg_speed_stream.print()
     distance_stream.print()
-    # agg_stream.print()        # Op5  - Nimisha
-    # location_stream.print()   # Op5b - Aishwarya
-    # filtered_stream.print()   # Op6/7/8
+    agg_stream.print()        # Op5 
+    location_stream.print()   # Op5b 
+    filtered_stream.print()   # Op6/7/8
 
     env.execute("Taxi Fleet Monitoring")
 
