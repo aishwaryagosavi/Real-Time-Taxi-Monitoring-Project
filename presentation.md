@@ -5,7 +5,7 @@
 docker compose up -d --build
 ```
 
-### Check that kafka is runnning:
+### Check that kafka is runnning, wait for it:
 ```bash
 docker logs kafka-init
 ```
