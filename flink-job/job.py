@@ -171,37 +171,37 @@ class CalculateDistanceOperator(KeyedProcessFunction):
         self.last_lon.update(lon)
 
 
-# # ===========================================================================
-# # Op4 — Store to Redis (Mazhar)
-# # ===========================================================================
-# class WriteAvgToRedis(MapFunction):
-#     """Writes average speed per taxi to Redis. Connection opened once per task."""
+# ===========================================================================
+# Op4 — Store to Redis (Mazhar)
+# ===========================================================================
+class WriteAvgToRedis(MapFunction):
+    """Writes average speed per taxi to Redis. Connection opened once per task."""
 
-#     def open(self, runtime_context):
-#         import redis
-#         self.r = redis.Redis(host="redis", port=6379, decode_responses=True)
+    def open(self, runtime_context):
+        import redis
+        self.r = redis.Redis(host="redis", port=6379, decode_responses=True)
 
-#     def map(self, value):
-#         data = json.loads(value)
-#         self.r.hset(data["taxi_id"], mapping={
-#             "average_speed": str(data.get("average_speed", 0))
-#         })
-#         return value
+    def map(self, value):
+        data = json.loads(value)
+        self.r.hset(data["taxi_id"], mapping={
+            "average_speed": str(data.get("average_speed", 0))
+        })
+        return value
 
 
-# class WriteDistanceToRedis(MapFunction):
-#     """Writes total distance per taxi to Redis. Connection opened once per task."""
+class WriteDistanceToRedis(MapFunction):
+    """Writes total distance per taxi to Redis. Connection opened once per task."""
 
-#     def open(self, runtime_context):
-#         import redis
-#         self.r = redis.Redis(host="redis", port=6379, decode_responses=True)
+    def open(self, runtime_context):
+        import redis
+        self.r = redis.Redis(host="redis", port=6379, decode_responses=True)
 
-#     def map(self, value):
-#         data = json.loads(value)
-#         self.r.hset(data["taxi_id"], mapping={
-#             "total_distance": str(data.get("overall_distance", 0))
-#         })
-#         return value
+    def map(self, value):
+        data = json.loads(value)
+        self.r.hset(data["taxi_id"], mapping={
+            "total_distance": str(data.get("overall_distance", 0))
+        })
+        return value
 
 
 # ===========================================================================
@@ -341,9 +341,9 @@ def main():
         .process(CalculateDistanceOperator(), output_type=Types.STRING())
     )
 
-    # # Op4 — Store to Redis (Mazhar)
-    # avg_speed_stream.map(WriteAvgToRedis(), output_type=Types.STRING())
-    # distance_stream.map(WriteDistanceToRedis(), output_type=Types.STRING())
+    # Op4 — Store to Redis (Mazhar)
+    avg_speed_stream.map(WriteAvgToRedis(), output_type=Types.STRING())
+    distance_stream.map(WriteDistanceToRedis(), output_type=Types.STRING())
 
     # Op5 — Propagate info to dashboard (Nimisha)
     agg_stream = (distance_stream
