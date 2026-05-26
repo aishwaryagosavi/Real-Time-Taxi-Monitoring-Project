@@ -25,49 +25,6 @@ docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
 
 ## Monitoring & Debugging
 
-### Check running Flink jobs
-
-```bash
-docker exec flink-jobmanager flink list
-```
-
----
-
-### View Kafka topic messages
-
-```bash
-docker exec -it kafka kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 \
-  --topic taxi_location \
-  --from-beginning
-```
-
----
-
-### View producer logs (important for debugging ingestion issues)
-
-```bash
-docker logs -f producer
-```
-
----
-
-### View Flink TaskManager logs (runtime execution + errors)
-
-```bash
-docker logs -f flink-taskmanager
-```
-
----
-
-### Restart producer (if Kafka was not ready at startup)
-
-```bash
-docker compose restart producer
-```
-
----
-
 ### Check Kafka init container logs (topic creation)
 
 ```bash
@@ -82,6 +39,49 @@ docker logs kafka-init
 docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
   --topic taxi_location --bootstrap-server localhost:9092 \
   --partitions 20 --replication-factor 1
+```
+
+---
+
+### View producer logs (important for debugging ingestion issues)
+
+```bash
+docker logs -f producer
+```
+
+---
+
+### Restart producer (if Kafka was not ready at startup)
+
+```bash
+docker compose restart producer
+```
+
+---
+
+### View Kafka topic messages for taxi_location
+
+```bash
+docker exec -it kafka kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic taxi_location \
+  --from-beginning
+```
+
+---
+
+### Check running Flink jobs
+
+```bash
+docker exec flink-jobmanager flink list
+```
+
+---
+
+### View Flink TaskManager logs (runtime execution + errors)
+
+```bash
+docker logs -f flink-taskmanager
 ```
 
 ---
