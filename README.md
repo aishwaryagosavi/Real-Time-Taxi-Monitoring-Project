@@ -9,18 +9,58 @@ clone <your-repo> && cd bd26_project_t3_b
 cp -r /path/to/taxi_log ./taxi_log
 ```
 
-2. Start all services:
 
+2. Start the system
 ```bash
 docker compose up -d --build
 ```
 
-3. Submit the Flink job:
+3. Check that kafka is runnning, wait for it:
+```bash
+docker logs kafka-init
+```
 
+4. Look at the messages of the producer:
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic taxi_location \
+  --from-beginning
+```
+
+5. Check logs of producer (wait a couple of minutes):
+```bash
+docker logs -f producer
+```
+
+6. Create the flink-job:
 ```bash
 docker exec flink-jobmanager flink run -d -py /opt/flink-job/job.py
 ```
 
+7. Check the job is running:
+```bash
+docker exec flink-jobmanager flink list
+```
+8. Look at the logs to see that the operators are running:
+```bash
+docker logs -f flink-taskmanager
+```
+## Check redis:
+1. Start CLI
+```bash
+docker exec -it redis redis-cli
+```
+
+2. Get the keys:
+```bash
+KEYS *
+```
+
+3. Get the data:
+```bash
+HGETALL 2932
+```
 ---
 
 ## Monitoring & Debugging
