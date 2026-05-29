@@ -25,10 +25,10 @@ services:
       - kafka
     entrypoint: >
       /bin/sh -c "
-      echo 'Waiting for Kafka...' &&
+      echo 'kafka_init:Waiting for Kafka...' &&
       sleep 10 &&
       /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic taxi_location --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
-      echo 'Topic created!'
+      echo 'kafka-init:Topic created!'
       "
     restart: "no"
 
