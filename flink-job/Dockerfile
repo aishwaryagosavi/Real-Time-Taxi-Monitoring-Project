@@ -4,7 +4,7 @@ RUN apt-get update && \
     apt-get install -y python3 python3-pip wget && \
     ln -s /usr/bin/python3 /usr/bin/python
 
-RUN pip3 install apache-flink==1.18.1
+RUN pip3 install apache-flink==1.18.1 redis
 
 # Download the Kafka connector JAR into Flink's lib folder
 RUN wget -P /opt/flink/lib \

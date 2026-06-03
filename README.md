@@ -1,36 +1,136 @@
 # BD26_Project_T3_B
 
 ## Setup
- 
+
 1. Clone the repo and add the taxi data (not included):
+
 ```bash
-git clone <your-repo> && cd bd26_project_t3_b
+clone <your-repo> && cd bd26_project_t3_b
 cp -r /path/to/taxi_log ./taxi_log
 ```
- 
-2. Start all services:
+
+
+2. Start the system
 ```bash
 docker compose up -d --build
 ```
- 
-3. Submit the Flink job:
+
+3. Check that kafka is runnning, wait for it:
 ```bash
-docker exec flink-jobmanager flink run -py /opt/flink-job/job.py
+docker logs kafka-init
 ```
- 
-## Troubleshooting
- 
-**Producer not starting** — restart after Kafka is ready:
+
+4. Look at the messages of the producer:
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic taxi_location \
+  --from-beginning
+```
+
+5. Check logs of producer (wait a couple of minutes):
+```bash
+docker logs -f producer
+```
+
+6. Create the flink-job:
+```bash
+docker exec flink-jobmanager flink run -d -py /opt/flink-job/job.py
+```
+
+7. Check the job is running:
+```bash
+docker exec flink-jobmanager flink list
+```
+8. Look at the logs to see that the operators are running:
+```bash
+docker logs -f flink-taskmanager
+```
+## Check redis:
+1. Start CLI
+```bash
+docker exec -it redis redis-cli
+```
+
+2. Get the keys:
+```bash
+KEYS *
+```
+
+3. Get the data:
+```bash
+HGETALL 2932
+```
+---
+
+## Monitoring & Debugging
+
+### Check Kafka init container logs (topic creation)
+
+```bash
+docker logs kafka-init
+```
+
+---
+
+### Manually create topic (if init fails)
+
+```bash
+docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
+  --topic taxi_location --bootstrap-server localhost:9092 \
+  --partitions 20 --replication-factor 1
+```
+
+---
+
+### View producer logs (important for debugging ingestion issues)
+
+```bash
+docker logs -f producer
+```
+
+---
+
+### Restart producer (if Kafka was not ready at startup)
+
 ```bash
 docker compose restart producer
 ```
- 
-**Topic not created** — check `docker logs kafka-init`, if it failed create it manually:
+
+---
+
+### View Kafka topic messages for taxi_location
+
 ```bash
-docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
-  --topic taxi.location --bootstrap-server localhost:9092 \
-  --partitions 20 --replication-factor 1
+docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic taxi_location \
+  --from-beginning
 ```
+
+---
+
+### Check running Flink jobs
+
+```bash
+docker exec flink-jobmanager flink list
+```
+
+---
+
+### View Flink TaskManager logs (runtime execution + errors)
+
+```bash
+docker logs -f flink-taskmanager
+```
+
+---
+
+## Notes
+
+* If the producer fails with `Connection refused`, Kafka was not ready yet → restart producer.
+* If Flink job does not appear in UI, check JobManager logs.
+* If no data flows, verify Kafka topic using the consumer command above.
 
 
 
