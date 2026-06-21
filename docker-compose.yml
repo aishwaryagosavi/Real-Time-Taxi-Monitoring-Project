@@ -28,7 +28,9 @@ services:
       echo 'kafka_init:Waiting for Kafka...' &&
       sleep 10 &&
       /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic taxi_location --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
-      echo 'kafka-init:Topic created!'
+      /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic dashboard_taxi_updates --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
+      /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic dashboard_alerts --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
+      echo 'kafka-init:Topics created!'
       "
     restart: "no"
 
@@ -80,6 +82,16 @@ services:
         - "6379:6379"
       restart: unless-stopped
 
+  dashboard-api:
+    build: ./dashboard-api
+    container_name: dashboard-api
+    depends_on:
+      - kafka
+    ports:
+      - "8000:8000"
+    environment:
+      KAFKA_BROKER: kafka:9092
+    command: uvicorn app:app --host 0.0.0.0 --port 8000
 
 volumes:
   kafka-data:

@@ -19,9 +19,27 @@ cp -r /path/to/taxi_log ./taxi_log
 docker compose up -d --build
 ```
 
-3. Check that kafka is runnning, wait for it:
+3. Check that kafka is running, wait for it:
 ```bash
 docker logs kafka-init
+```
+
+4. The dashboard API service is available at http://localhost:8000 and consumes Kafka topics:
+   - `dashboard_taxi_updates`
+   - `dashboard_alerts`
+
+   Endpoints:
+   - `GET /api/taxis`
+   - `GET /api/stats`
+   - `GET /api/alerts`
+   - `GET /` for the simple HTML dashboard page
+
+5. Look at the messages of the producer:
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic taxi_location \
+  --from-beginning
 ```
 
 4. Look at the messages of the producer:
@@ -50,6 +68,12 @@ docker exec flink-jobmanager flink list
 ```bash
 docker logs -f flink-taskmanager
 ```
+
+9. Check dashboard API logs if the web UI does not update:
+```bash
+docker logs -f dashboard-api
+```
+
 ## Check redis:
 1. Start CLI
 ```bash

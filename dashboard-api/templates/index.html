@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Taxi Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    th { background: #f5f5f5; }
+    tr:nth-child(even) { background: #fbfbfb; }
+    .summary { margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Taxi Dashboard</h1>
+
+  <div class="summary" id="summary">
+    <strong>Loading latest snapshot...</strong>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Taxi ID</th>
+        <th>Timestamp</th>
+        <th>Latitude</th>
+        <th>Longitude</th>
+        <th>Speed (km/h)</th>
+        <th>Average Speed (km/h)</th>
+        <th>Distance (km)</th>
+      </tr>
+    </thead>
+    <tbody id="taxi-table-body"></tbody>
+  </table>
+
+  <script>
+    async function refreshData() {
+      try {
+        const [statsRes, taxisRes] = await Promise.all([
+          fetch('/api/stats'),
+          fetch('/api/taxis')
+        ]);
+
+        const stats = await statsRes.json();
+        const taxis = await taxisRes.json();
+
+        document.getElementById('summary').innerHTML = `
+          <div>Active taxis: <strong>${stats.active_taxis}</strong></div>
+          <div>Total distance: <strong>${stats.total_distance.toFixed(2)}</strong> km</div>
+          <div>Updated: <strong>${new Date(stats.last_updated * 1000).toLocaleTimeString()}</strong></div>
+        `;
+
+        const body = document.getElementById('taxi-table-body');
+        body.innerHTML = '';
+
+        taxis.sort((a, b) => a.taxi_id.localeCompare(b.taxi_id));
+        for (const taxi of taxis) {
+          const row = document.createElement('tr');
+          row.innerHTML = `
+            <td>${taxi.taxi_id}</td>
+            <td>${taxi.timestamp || ''}</td>
+            <td>${taxi.lat ?? ''}</td>
+            <td>${taxi.lon ?? ''}</td>
+            <td>${taxi.speed ?? ''}</td>
+            <td>${taxi.average_speed ?? ''}</td>
+            <td>${taxi.overall_distance ?? ''}</td>
+          `;
+          body.appendChild(row);
+        }
+      } catch (error) {
+        console.error('Failed to refresh dashboard', error);
+      }
+    }
+
+    refreshData();
+    setInterval(refreshData, 5000);
+  </script>
+</body>
+</html>
