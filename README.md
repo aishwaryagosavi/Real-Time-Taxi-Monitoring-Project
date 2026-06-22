@@ -170,13 +170,14 @@ docker logs -f flink-taskmanager
 
 #### Additional Features
 * statistics per taxi (maybe combine with map: select one taxi and show the statistics and the location on the map)
-  * also show history of alerts for the selected taxi
+  * also show history of alerts for the selected taxi (store alerts in redis)
   * select either in the list or on the map
 
 
 ### Further
 * add search bars
 * show how delayed the current data is
+* sort taxi list by different features and use color map on the taxi points on the map accordingly (for example sort by speed and color faster taxis red -> would help visualize high speed streets)
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
