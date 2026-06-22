@@ -14,10 +14,10 @@ TOPIC_ALERTS = "dashboard_alerts"
 app = FastAPI(title="Taxi Dashboard API")
 
 INDEX_HTML = """<!DOCTYPE html>
-<html lang=\"en\">
+<html lang="en">
 <head>
-  <meta charset=\"UTF-8\" />
-  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Taxi Dashboard</title>
   <style>
     body { font-family: Arial, sans-serif; margin: 24px; }
@@ -25,51 +25,99 @@ INDEX_HTML = """<!DOCTYPE html>
     th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
     th { background: #f5f5f5; }
     tr:nth-child(even) { background: #fbfbfb; }
-    .summary { margin-bottom: 16px; }
+    .summary { display: flex; gap: 24px; margin-bottom: 16px; flex-wrap: wrap; }
+    .summary div { background: #f5f5f5; border-radius: 6px; padding: 10px 16px; }
+    .summary strong { display: block; font-size: 1.3em; }
+    .summary span { font-size: 0.82em; color: #666; }
+    h2 { margin: 28px 0 0; font-size: 1.1em; }
+    #alerts-list { list-style: none; padding: 0; margin: 10px 0 0; }
+    #alerts-list li {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 9px 12px; border-radius: 6px; margin-bottom: 6px;
+      font-size: 0.9em; background: #fff8f0; border-left: 4px solid #e07b00;
+    }
+    #alerts-list li .al-time { color: #888; font-size: 0.82em; white-space: nowrap; margin-top: 2px; }
+    #alerts-list li .al-body { flex: 1; }
+    #alerts-list li .al-taxi { font-weight: bold; color: #b85c00; }
+    #alerts-list.empty::after { content: "No alerts"; color: #aaa; font-size: 0.9em; display: block; padding: 8px 0; }
+    .badge { display: inline-block; background: #e07b00; color: #fff; border-radius: 10px; font-size: 0.75em; padding: 1px 7px; margin-left: 6px; vertical-align: middle; }
   </style>
 </head>
 <body>
   <h1>Taxi Dashboard</h1>
 
-  <div class=\"summary\" id=\"summary\">
-    <strong>Loading latest snapshot...</strong>
+  <div class="summary" id="summary">
+    <div><strong>–</strong><span>Active taxis</span></div>
+    <div><strong>–</strong><span>Total distance (km)</span></div>
+    <div><strong>–</strong><span>Last updated</span></div>
   </div>
 
   <table>
     <thead>
       <tr>
-        <th>Taxi ID</th>
-        <th>Timestamp</th>
-        <th>Latitude</th>
-        <th>Longitude</th>
-        <th>Speed (km/h)</th>
-        <th>Average Speed (km/h)</th>
-        <th>Distance (km)</th>
+        <th>Taxi ID</th><th>Timestamp</th><th>Latitude</th><th>Longitude</th>
+        <th>Speed (km/h)</th><th>Avg Speed (km/h)</th><th>Distance (km)</th>
       </tr>
     </thead>
-    <tbody id=\"taxi-table-body\"></tbody>
+    <tbody id="taxi-table-body"></tbody>
   </table>
 
+  <h2>Alerts <span id="alert-badge" class="badge" style="display:none"></span></h2>
+  <ul id="alerts-list" class="empty"></ul>
+
   <script>
+    function fmtTime(ts) {
+      if (!ts) return '–';
+      return new Date(ts * 1000).toLocaleTimeString();
+    }
+
+    function renderAlerts(alerts) {
+      const list = document.getElementById('alerts-list');
+      const badge = document.getElementById('alert-badge');
+
+      if (!alerts || alerts.length === 0) {
+        list.innerHTML = '';
+        list.classList.add('empty');
+        badge.style.display = 'none';
+        return;
+      }
+
+      list.classList.remove('empty');
+      badge.style.display = '';
+      badge.textContent = alerts.length;
+
+      const shown = [...alerts].reverse();
+      list.innerHTML = shown.map(a => {
+        const time = a.timestamp ? fmtTime(a.timestamp) : (a.time || '');
+        const taxi = a.taxi_id ? `<span class="al-taxi">${a.taxi_id}</span>` : '';
+        const msg = a.message || a.msg || JSON.stringify(a);
+        return `<li>
+          <div class="al-body">${taxi}${taxi ? ' — ' : ''}${msg}</div>
+          ${time ? `<div class="al-time">${time}</div>` : ''}
+        </li>`;
+      }).join('');
+    }
+
     async function refreshData() {
       try {
-        const [statsRes, taxisRes] = await Promise.all([
+        const [statsRes, taxisRes, alertsRes] = await Promise.all([
           fetch('/api/stats'),
-          fetch('/api/taxis')
+          fetch('/api/taxis'),
+          fetch('/api/alerts'),
         ]);
-
         const stats = await statsRes.json();
         const taxis = await taxisRes.json();
+        const alerts = await alertsRes.json();
 
-        document.getElementById('summary').innerHTML = `
-          <div>Active taxis: <strong>${stats.active_taxis}</strong></div>
-          <div>Total distance: <strong>${stats.total_distance.toFixed(2)}</strong> km</div>
-          <div>Updated: <strong>${new Date(stats.last_updated * 1000).toLocaleTimeString()}</strong></div>
+        const summaryEl = document.getElementById('summary');
+        summaryEl.innerHTML = `
+          <div><strong>${stats.active_taxis ?? '–'}</strong><span>Active taxis</span></div>
+          <div><strong>${stats.total_distance != null ? stats.total_distance.toFixed(2) : '–'}</strong><span>Total distance (km)</span></div>
+          <div><strong>${stats.last_updated ? fmtTime(stats.last_updated) : '–'}</strong><span>Last updated</span></div>
         `;
 
         const body = document.getElementById('taxi-table-body');
         body.innerHTML = '';
-
         taxis.sort((a, b) => a.taxi_id.localeCompare(b.taxi_id));
         for (const taxi of taxis) {
           const row = document.createElement('tr');
@@ -84,8 +132,10 @@ INDEX_HTML = """<!DOCTYPE html>
           `;
           body.appendChild(row);
         }
-      } catch (error) {
-        console.error('Failed to refresh dashboard', error);
+
+        renderAlerts(alerts);
+      } catch (err) {
+        console.error('Failed to refresh dashboard', err);
       }
     }
 
