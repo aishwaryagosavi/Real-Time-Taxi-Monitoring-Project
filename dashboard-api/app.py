@@ -16,132 +16,291 @@ app = FastAPI(title="Taxi Dashboard API")
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Taxi Dashboard</title>
-  <style>
-    body { font-family: Arial, sans-serif; margin: 24px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-    th { background: #f5f5f5; }
-    tr:nth-child(even) { background: #fbfbfb; }
-    .summary { display: flex; gap: 24px; margin-bottom: 16px; flex-wrap: wrap; }
-    .summary div { background: #f5f5f5; border-radius: 6px; padding: 10px 16px; }
-    .summary strong { display: block; font-size: 1.3em; }
-    .summary span { font-size: 0.82em; color: #666; }
-    h2 { margin: 28px 0 0; font-size: 1.1em; }
-    #alerts-list { list-style: none; padding: 0; margin: 10px 0 0; }
-    #alerts-list li {
-      display: flex; align-items: flex-start; gap: 10px;
-      padding: 9px 12px; border-radius: 6px; margin-bottom: 6px;
-      font-size: 0.9em; background: #fff8f0; border-left: 4px solid #e07b00;
-    }
-    #alerts-list li .al-time { color: #888; font-size: 0.82em; white-space: nowrap; margin-top: 2px; }
-    #alerts-list li .al-body { flex: 1; }
-    #alerts-list li .al-taxi { font-weight: bold; color: #b85c00; }
-    #alerts-list.empty::after { content: "No alerts"; color: #aaa; font-size: 0.9em; display: block; padding: 8px 0; }
-    .badge { display: inline-block; background: #e07b00; color: #fff; border-radius: 10px; font-size: 0.75em; padding: 1px 7px; margin-left: 6px; vertical-align: middle; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Taxi Fleet Monitoring</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: Arial, sans-serif;
+    background: #fff;
+    color: #222;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid #ddd;
+    flex-shrink: 0;
+  }
+  .header h1 { font-size: 18px; font-weight: 600; color: #222; }
+  .header-meta { font-size: 12px; color: #888; }
+  #last-updated { font-weight: 600; color: #444; }
+
+  /* ── Map ── */
+  #map { flex: 1; width: 100%; min-height: 0; }
+
+  /* ── Bottom bar ── */
+  .bottom-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    border-top: 1px solid #ddd;
+    flex-shrink: 0;
+  }
+
+  .bottom-section {
+    padding: 14px 20px;
+  }
+  .bottom-section:not(:last-child) { border-right: 1px solid #ddd; }
+
+  .section-label  { font-size: 12px; color: #888; margin-bottom: 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .section-value  { font-size: 22px; font-weight: 700; color: #222; margin-bottom: 10px; }
+  .section-title  { font-size: 13px; font-weight: 600; color: #222; margin-bottom: 6px; }
+
+  .alert-list { list-style: disc; padding-left: 18px; max-height: 80px; overflow-y: auto; }
+  .alert-list li { font-size: 12px; color: #333; line-height: 1.7; }
+  .empty-note { font-size: 12px; color: #bbb; }
+
+  /* ── Status dot ── */
+  .dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #22c55e;
+    margin-right: 5px;
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: .4; }
+  }
+</style>
 </head>
 <body>
-  <h1>Taxi Dashboard</h1>
 
-  <div class="summary" id="summary">
-    <div><strong>–</strong><span>Active taxis</span></div>
-    <div><strong>–</strong><span>Total distance (km)</span></div>
-    <div><strong>–</strong><span>Last updated</span></div>
+<div class="header">
+  <h1>🚕 Taxi Fleet Monitoring</h1>
+  <div class="header-meta">
+    <span class="dot"></span>Live &nbsp;·&nbsp; Updated <span id="last-updated">—</span>
+  </div>
+</div>
+
+<div id="map"></div>
+
+<div class="bottom-bar">
+  <!-- Stats -->
+  <div class="bottom-section">
+    <div class="section-label">Active taxis</div>
+    <div class="section-value" id="stat-taxis">—</div>
+    <div class="section-label">Total fleet distance</div>
+    <div class="section-value" id="stat-dist">—</div>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Taxi ID</th><th>Timestamp</th><th>Latitude</th><th>Longitude</th>
-        <th>Speed (km/h)</th><th>Avg Speed (km/h)</th><th>Distance (km)</th>
-      </tr>
-    </thead>
-    <tbody id="taxi-table-body"></tbody>
-  </table>
+  <!-- Alerts col 1: zone-type -->
+  <div class="bottom-section">
+    <div class="section-title">Area violations</div>
+    <ul class="alert-list" id="list-zone">
+      <li class="empty-note" style="list-style:none;padding-left:0">No violations</li>
+    </ul>
+  </div>
 
-  <h2>Alerts <span id="alert-badge" class="badge" style="display:none"></span></h2>
-  <ul id="alerts-list" class="empty"></ul>
+  <!-- Alerts col 2: speed-type -->
+  <div class="bottom-section">
+    <div class="section-title">Speeding incidents</div>
+    <ul class="alert-list" id="list-speed">
+      <li class="empty-note" style="list-style:none;padding-left:0">No incidents</li>
+    </ul>
+  </div>
+</div>
 
-  <script>
-    function fmtTime(ts) {
-      if (!ts) return '–';
-      return new Date(ts * 1000).toLocaleTimeString();
+<script>
+// ─────────────────────────────────────────────
+// Map — centered on Forbidden City, Beijing
+// ─────────────────────────────────────────────
+const map = L.map("map").setView([39.9163, 116.3972], 11);
+
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  attribution: "© OpenStreetMap contributors © CARTO",
+  maxZoom: 18,
+}).addTo(map);
+
+// 10 km warning zone
+L.circle([39.9163, 116.3972], {
+  radius: 10000,
+  color: "#3b82f6", weight: 1.5, dashArray: "5,5",
+  fillColor: "#3b82f6", fillOpacity: 0.04,
+}).addTo(map);
+
+// 15 km outer boundary
+L.circle([39.9163, 116.3972], {
+  radius: 15000,
+  color: "#ef4444", weight: 1.5, dashArray: "4,4",
+  fillColor: "#ef4444", fillOpacity: 0.03,
+}).addTo(map);
+
+L.marker([39.9163, 116.3972], {
+  icon: L.divIcon({
+    className: "",
+    html: "<div style='font-size:11px;background:rgba(255,255,255,0.85);padding:2px 6px;border-radius:3px;border:1px solid #ccc;white-space:nowrap'>Forbidden City</div>",
+    iconAnchor: [40, 10],
+  }),
+}).addTo(map);
+
+// ─────────────────────────────────────────────
+// Taxi markers  (keyed by taxi_id)
+// ─────────────────────────────────────────────
+const markers = {};
+
+function taxiIcon(speed) {
+  const fast = parseFloat(speed) > 50;
+  return L.divIcon({
+    className: "",
+    html: `<div style="font-size:20px;filter:${fast ? "hue-rotate(180deg)" : "none"}">🚕</div>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+}
+
+function upsertMarker(t) {
+  // Backend field names: lat, lon (not lng), overall_distance, average_speed
+  const lat  = parseFloat(t.lat);
+  const lon  = parseFloat(t.lon);          // ← matches backend "lon"
+  const spd  = parseFloat(t.speed)         || 0;
+  const dist = parseFloat(t.overall_distance) || 0;   // ← matches backend field
+  const avg  = parseFloat(t.average_speed)    || 0;
+
+  if (isNaN(lat) || isNaN(lon)) return;
+
+  const tip = `<b>Taxi ${t.taxi_id}</b><br>
+    Speed: ${spd.toFixed(1)} km/h<br>
+    Avg speed: ${avg.toFixed(1)} km/h<br>
+    Distance: ${dist.toFixed(2)} km<br>
+    ${t.timestamp ? "Time: " + t.timestamp : ""}`;
+
+  if (markers[t.taxi_id]) {
+    markers[t.taxi_id].setLatLng([lat, lon]);
+    markers[t.taxi_id].setIcon(taxiIcon(spd));
+    markers[t.taxi_id].bindTooltip(tip, { sticky: true });
+  } else {
+    markers[t.taxi_id] = L.marker([lat, lon], { icon: taxiIcon(spd) })
+      .addTo(map)
+      .bindTooltip(tip, { sticky: true });
+  }
+}
+
+function removeStaleMarkers(activeTaxiIds) {
+  const activeSet = new Set(activeTaxiIds);
+  Object.keys(markers).forEach(id => {
+    if (!activeSet.has(id)) {
+      map.removeLayer(markers[id]);
+      delete markers[id];
     }
+  });
+}
 
-    function renderAlerts(alerts) {
-      const list = document.getElementById('alerts-list');
-      const badge = document.getElementById('alert-badge');
+// ─────────────────────────────────────────────
+// Alert lists
+// Rebuilt fresh from the backend's current alert window every poll
+// (backend only keeps the last 50, so we mirror that rather than
+// accumulating every alert ever seen, which would grow forever).
+// Deduplicated per taxi_id+type, keeping the most recent reading.
+// ─────────────────────────────────────────────
+function renderAlerts(alerts) {
+  const seenZone  = new Map(); // key: `${taxi_id}::${type}` -> display label
+  const seenSpeed = new Map();
 
-      if (!alerts || alerts.length === 0) {
-        list.innerHTML = '';
-        list.classList.add('empty');
-        badge.style.display = 'none';
-        return;
+  alerts.forEach(a => {
+    // Backend (generate_alert in job.py) emits: { taxi_id, speed, distance_from_center, alerts: [...] }
+    // "alerts" is a list because a single record can trip more than one condition at once
+    // (e.g. speeding AND outside the warning radius in the same tick).
+    const types = Array.isArray(a.alerts) && a.alerts.length
+      ? a.alerts
+      : [(a.kind || a.type || "").toUpperCase()].filter(Boolean); // fallback for older payload shape
+
+    types.forEach(rawType => {
+      const type = (rawType || "").toUpperCase();
+      const key = `${a.taxi_id}::${type}`;
+
+      if (type.includes("SPEED")) {
+        const speed = a.speed != null ? `${parseFloat(a.speed).toFixed(1)} km/h` : "";
+        seenSpeed.set(key, `Taxi ${a.taxi_id} — speeding${speed ? " at " + speed : ""}`);
+      } else if (type.includes("AREA") || type.includes("ZONE")) {
+        const dist = a.distance_from_center != null ? `${parseFloat(a.distance_from_center).toFixed(1)} km` : "";
+        const label = type.includes("EXIT") ? "left monitored area" : "near area boundary";
+        seenZone.set(key, `Taxi ${a.taxi_id} — ${label}${dist ? " (" + dist + " from center)" : ""}`);
+      } else if (type) {
+        // Unrecognized alert type — still surface it rather than silently dropping it
+        seenZone.set(key, `Taxi ${a.taxi_id} — ${type}`);
       }
+    });
+  });
 
-      list.classList.remove('empty');
-      badge.style.display = '';
-      badge.textContent = alerts.length;
+  fillList("list-zone",  [...seenZone.values()],  "No violations");
+  fillList("list-speed", [...seenSpeed.values()], "No incidents");
+}
 
-      const shown = [...alerts].reverse();
-      list.innerHTML = shown.map(a => {
-        const time = a.timestamp ? fmtTime(a.timestamp) : (a.time || '');
-        const taxi = a.taxi_id ? `<span class="al-taxi">${a.taxi_id}</span>` : '';
-        const msg = a.message || a.msg || JSON.stringify(a);
-        return `<li>
-          <div class="al-body">${taxi}${taxi ? ' — ' : ''}${msg}</div>
-          ${time ? `<div class="al-time">${time}</div>` : ''}
-        </li>`;
-      }).join('');
-    }
+function fillList(elementId, items, emptyMsg) {
+  const ul = document.getElementById(elementId);
+  if (items.length === 0) {
+    ul.innerHTML = `<li class="empty-note" style="list-style:none;padding-left:0">${emptyMsg}</li>`;
+    return;
+  }
+  ul.innerHTML = "";
+  items.forEach(text => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    ul.appendChild(li);
+  });
+}
 
-    async function refreshData() {
-      try {
-        const [statsRes, taxisRes, alertsRes] = await Promise.all([
-          fetch('/api/stats'),
-          fetch('/api/taxis'),
-          fetch('/api/alerts'),
-        ]);
-        const stats = await statsRes.json();
-        const taxis = await taxisRes.json();
-        const alerts = await alertsRes.json();
+// ─────────────────────────────────────────────
+// Polling — fetches /api/taxis, /api/stats, /api/alerts every 5 s
+// Mirrors the backend's own 5-second aggregate cadence
+// ─────────────────────────────────────────────
+async function refresh() {
+  try {
+    const [taxisRes, statsRes, alertsRes] = await Promise.all([
+      fetch("/api/taxis"),
+      fetch("/api/stats"),
+      fetch("/api/alerts"),
+    ]);
 
-        const summaryEl = document.getElementById('summary');
-        summaryEl.innerHTML = `
-          <div><strong>${stats.active_taxis ?? '–'}</strong><span>Active taxis</span></div>
-          <div><strong>${stats.total_distance != null ? stats.total_distance.toFixed(2) : '–'}</strong><span>Total distance (km)</span></div>
-          <div><strong>${stats.last_updated ? fmtTime(stats.last_updated) : '–'}</strong><span>Last updated</span></div>
-        `;
+    const taxis  = await taxisRes.json();
+    const stats  = await statsRes.json();
+    const alerts = await alertsRes.json();
 
-        const body = document.getElementById('taxi-table-body');
-        body.innerHTML = '';
-        taxis.sort((a, b) => a.taxi_id.localeCompare(b.taxi_id));
-        for (const taxi of taxis) {
-          const row = document.createElement('tr');
-          row.innerHTML = `
-            <td>${taxi.taxi_id}</td>
-            <td>${taxi.timestamp || ''}</td>
-            <td>${taxi.lat ?? ''}</td>
-            <td>${taxi.lon ?? ''}</td>
-            <td>${taxi.speed ?? ''}</td>
-            <td>${taxi.average_speed ?? ''}</td>
-            <td>${taxi.overall_distance ?? ''}</td>
-          `;
-          body.appendChild(row);
-        }
+    // Stats bar
+    document.getElementById("stat-taxis").textContent = stats.active_taxis ?? "—";
+    document.getElementById("stat-dist").textContent  =
+      stats.total_distance != null ? stats.total_distance.toFixed(2) + " km" : "—";
+    document.getElementById("last-updated").textContent =
+      stats.last_updated ? new Date(stats.last_updated * 1000).toLocaleTimeString() : "—";
 
-        renderAlerts(alerts);
-      } catch (err) {
-        console.error('Failed to refresh dashboard', err);
-      }
-    }
+    // Map markers
+    taxis.forEach(upsertMarker);
+    removeStaleMarkers(taxis.map(t => t.taxi_id));
 
-    refreshData();
-    setInterval(refreshData, 5000);
-  </script>
+    // Alerts
+    renderAlerts(alerts);
+
+  } catch (err) {
+    console.error("Refresh failed:", err);
+  }
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
 </body>
 </html>"""
 
