@@ -233,34 +233,46 @@ function fillList(elementId, items, emptyMsg) {
   });
 }
 
-async function refresh() {
-  try {
-    const [taxisRes, statsRes, alertsRes] = await Promise.all([
-      fetch("/api/taxis"),
-      fetch("/api/stats"),
-      fetch("/api/alerts"),
-    ]);
+// SSE: connect to server-sent events stream for dashboard snapshots
+function connectSSE() {
+  const es = new EventSource('/api/stream/dashboard');
 
-    const taxis = await taxisRes.json();
-    const stats = await statsRes.json();
-    const alerts = await alertsRes.json();
+  es.onopen = () => {
+    console.log('SSE connected');
+    document.querySelector('.dot').style.background = '#22c55e';
+  };
 
-    document.getElementById("stat-taxis").textContent = stats.active_taxis ?? "-";
-    document.getElementById("stat-dist").textContent =
-      stats.total_distance != null ? stats.total_distance.toFixed(2) + " km" : "-";
-    document.getElementById("last-updated").textContent =
-      stats.last_updated ? new Date(stats.last_updated * 1000).toLocaleTimeString() : "-";
+  es.onmessage = (ev) => {
+    try {
+      const payload = JSON.parse(ev.data);
+      const taxis = payload.taxis || [];
+      const stats = payload.stats || {};
+      const alerts = payload.alerts || [];
 
-    taxis.forEach(upsertMarker);
-    removeStaleMarkers(taxis.map(t => t.taxi_id));
-    renderAlerts(alerts);
-  } catch (err) {
-    console.error("Refresh failed:", err);
-  }
+      document.getElementById('stat-taxis').textContent = stats.active_taxis ?? '-';
+      document.getElementById('stat-dist').textContent =
+        stats.total_distance != null ? stats.total_distance.toFixed(2) + ' km' : '-';
+      document.getElementById('last-updated').textContent =
+        stats.last_updated ? new Date(stats.last_updated * 1000).toLocaleTimeString() : '-';
+
+      taxis.forEach(upsertMarker);
+      removeStaleMarkers(taxis.map(t => t.taxi_id));
+      renderAlerts(alerts);
+    } catch (err) {
+      console.error('Failed to parse SSE payload', err);
+    }
+  };
+
+  es.onerror = (err) => {
+    console.error('SSE error', err);
+    document.querySelector('.dot').style.background = '#f59e0b';
+    // EventSource will automatically attempt to reconnect.
+  };
+
+  return es;
 }
 
-refresh();
-setInterval(refresh, 5000);
+const sse = connectSSE();
 </script>
 </body>
 </html>

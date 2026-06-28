@@ -1,12 +1,13 @@
 import asyncio
 import json
 import time
-from typing import Dict, List
+from typing import Dict, List, AsyncGenerator
 
 from aiokafka import AIOKafkaConsumer
 from fastapi import FastAPI
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
+from fastapi.responses import StreamingResponse, JSONResponse
 
 KAFKA_BROKER = "kafka:9092"
 TOPIC_UPDATES = "dashboard_taxi_updates"
@@ -75,6 +76,53 @@ async def consume_kafka() -> None:
                     alerts.pop(0)
     finally:
         await consumer.stop()
+
+
+async def sse_dashboard_generator(request: Request) -> AsyncGenerator[str, None]:
+    """Async generator yielding SSE-formatted dashboard snapshots every 5s."""
+    # Send one immediate snapshot on connect
+    while True:
+        if await request.is_disconnected():
+            break
+
+        payload = {
+            "taxis": list(taxi_state.values()),
+            "stats": aggregate_state,
+            "alerts": alerts[-50:],
+            "server_time": int(time.time()),
+        }
+
+        # SSE frame (simple): data: <json>\n\n
+        try:
+            yield f"data: {json.dumps(payload)}\n\n"
+        except Exception:
+            # If serialization or sending fails, break the loop
+            break
+
+        # wait ~5s before next snapshot
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            break
+
+
+@app.get("/api/stream/dashboard")
+async def stream_dashboard(request: Request) -> StreamingResponse:
+    headers = {
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    }
+    return StreamingResponse(
+        sse_dashboard_generator(request), media_type="text/event-stream", headers=headers
+    )
+
+
+@app.get("/api/taxis/{taxi_id}")
+def get_taxi(taxi_id: str):
+    taxi = taxi_state.get(taxi_id)
+    if taxi is None:
+        return JSONResponse(status_code=404, content={"detail": "taxi not found"})
+    return taxi
 
 
 @app.on_event("startup")
