@@ -1,134 +1,83 @@
-# BD26_Project_T3_B: Real-Time Traffic Monitoring Project
+# BD26 Project T3 B: Real-Time Taxi Monitoring
 
-## Description
-This project is an attempt to implement a stream-processing application for managing real time taxi location data. It should be able to compute statistics like speed, average speed, and overall distance for each taxi. The project also includes a dashboard with a map, important statistics and alerts for speeding taxis or ones that leave the designated area. 
-The real-time data aquisition is simulated using a kafka producer that read from the files in /taxi_log. 
+## Overview
+This project implements a streaming pipeline for taxi trajectory data using Kafka, Flink, Redis, and a FastAPI dashboard.
 
-## Setup
+The system ingests taxi logs, computes per-taxi metrics (speed, average speed, overall distance), and serves a live dashboard with map updates and alerts.
 
-1. Clone the repo and add the taxi data (not included):
+## Architecture
+- `kafka-producer`: reads trajectory files and publishes raw taxi positions to Kafka (`taxi_location`)
+- `flink-job`: consumes `taxi_location`, computes metrics/alerts, publishes:
+  - `dashboard_taxi_updates`
+  - `dashboard_alerts`
+- `dashboard-api`: consumes dashboard topics and serves:
+  - HTML dashboard
+  - JSON endpoints
+  - SSE stream endpoint for live snapshots
+- `redis`: optional state store used by the streaming components
 
+## Prerequisites
+- Docker + Docker Compose
+- Taxi dataset available locally (not included in the repository)
+
+## Quick Start
+1. Clone the repository and enter it:
 ```bash
-clone <your-repo> && cd bd26_project_t3_b
-cp -r /path/to/taxi_log ./taxi_log
+git clone <your-repo-url>
+cd bd26_project_t3_b
 ```
 
+2. Place the taxi logs under `taxi_log/`.
 
-2. Start the system
+3. Start all services:
 ```bash
 docker compose up -d --build
 ```
 
-3. Check that kafka is running, wait for it:
+4. Verify Kafka topic initialization:
 ```bash
-docker logs kafka-init
+docker logs -f kafka-init
 ```
 
-4. The dashboard API service is available at http://localhost:8000 and consumes Kafka topics:
-   - `dashboard_taxi_updates`
-   - `dashboard_alerts`
-
-   Endpoints:
-   - `GET /api/taxis`
-   - `GET /api/stats`
-   - `GET /api/alerts`
-   - `GET /` for the simple HTML dashboard page
-
-5. Look at the messages of the producer:
-```bash
-docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 \
-  --topic taxi_location \
-  --from-beginning
-```
-
-4. Look at the messages of the producer:
-```bash
-docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 \
-  --topic taxi_location \
-  --from-beginning
-```
-
-5. Check logs of producer (wait a couple of minutes):
-```bash
-docker logs -f producer
-```
-
-6. Create the flink-job:
+5. Submit the Flink job:
 ```bash
 docker exec flink-jobmanager flink run -d -py /opt/flink-job/job.py
 ```
 
-7. Check the job is running:
+6. Verify the Flink job is running:
 ```bash
 docker exec flink-jobmanager flink list
 ```
-8. Look at the logs to see that the operators are running:
-```bash
-docker logs -f flink-taskmanager
-```
 
-9. Check dashboard API logs if the web UI does not update:
-```bash
-docker logs -f dashboard-api
-```
+7. Open the dashboard:
+- http://localhost:8000
 
-## Check redis:
-1. Start CLI
-```bash
-docker exec -it redis redis-cli
-```
+## Dashboard API Endpoints
+- `GET /` dashboard HTML page
+- `GET /api/stream/dashboard` SSE stream of dashboard snapshots
+- `GET /api/taxis` latest taxi snapshots (not used by the dashboard)
+- `GET /api/taxis/{taxi_id}` latest snapshot for one taxi (404 if missing)
+- `GET /api/stats` aggregate stats (not used by the dashboard)
+- `GET /api/alerts` latest alert window (not used by the dashboard)
 
-2. Get the keys:
-```bash
-KEYS *
-```
+## Useful Commands
 
-3. Get the data:
-```bash
-HGETALL 2932
-```
----
-
-## Monitoring & Debugging
-
-### Check Kafka init container logs (topic creation)
-
-```bash
-docker logs kafka-init
-```
-
----
-
-### Manually create topic (if init fails)
-
-```bash
-docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists \
-  --topic taxi_location --bootstrap-server localhost:9092 \
-  --partitions 20 --replication-factor 1
-```
-
----
-
-### View producer logs (important for debugging ingestion issues)
-
+### View producer logs
 ```bash
 docker logs -f producer
 ```
 
----
-
-### Restart producer (if Kafka was not ready at startup)
-
+### View dashboard API logs
 ```bash
-docker compose restart producer
+docker logs -f dashboard-api
 ```
 
----
+### View Flink TaskManager logs
+```bash
+docker logs -f flink-taskmanager
+```
 
-### View Kafka topic messages for taxi_location
-
+### Read Kafka messages from `taxi_location`
 ```bash
 docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 \
@@ -136,94 +85,65 @@ docker exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --from-beginning
 ```
 
----
-
-### Check running Flink jobs
-
+### Restart producer (if Kafka was not ready at startup)
 ```bash
-docker exec flink-jobmanager flink list
+docker compose restart producer
 ```
 
----
-
-### View Flink TaskManager logs (runtime execution + errors)
-
+### Inspect Redis (optional)
 ```bash
-docker logs -f flink-taskmanager
+docker exec -it redis redis-cli
+KEYS *
+HGETALL 2932
 ```
 
----
-
-## Notes
-
-* If the producer fails with `Connection refused`, Kafka was not ready yet → restart producer.
-* If Flink job does not appear in UI, check JobManager logs.
-* If no data flows, verify Kafka topic using the consumer command above.
-
----
+## Troubleshooting
+- If producer logs show connection errors, wait for Kafka and restart producer.
+- If the dashboard does not update, check `dashboard-api` logs and Flink TaskManager logs.
+- If no pipeline data appears, confirm the Flink job is running and inspect the Kafka topic.
 
 ## Dashboard Ideas
 
-### Map 
-#### Important Features
-* should contain all taxis as dots
-* option to only show a subsection of taxis (e.g. all speeding taxis)
-* option to show individual taxis
+### Map
 
-#### Additional Ideas
-* show history for individual taxis
-* show density map (live or historic with time-slider)
-* zoom or windowing for the map
-* show speed map (to analyze high traffic zones and stuff)
-* legend with scale (and compass)
+Important Features:
+- show all taxis as dots
+- option to show subsets (for example speeding taxis only)
+- option to focus on an individual taxi
+
+Additional Ideas:
+- show route/history for a selected taxi
+- show a density map (live or historic with a time slider)
+- add better zoom/windowing controls
+- show speed heatmap for high traffic zones
+- add legend and scale
 
 ### Alerts
-#### Important Features
-* pop up alerts for speeding and leave_area
-* some history of alerts 
 
-#### Additional Ideas
-* mark taxis with alert in color on the map
-* special alert for repeated offences
+Important Features:
+- pop-up alerts for speeding and leave-area events
+- visible alert history
+
+Additional Ideas:
+- color taxis with active alerts directly on the map
+- special alerting for repeated offenses
 
 ### Statistics
-#### Important Features
-* overall number of taxis
-* overall distance
-* overall average speed
 
-#### Additional Features
-* statistics per taxi (maybe combine with map: select one taxi and show the statistics and the location on the map)
-  * also show history of alerts for the selected taxi
-  * select either in the list or on the map
+Important Features:
+- overall number of active taxis
+- overall fleet distance
+- overall average speed
 
+Additional Ideas:
+- per-taxi statistics in the detail panel
+- alert history for selected taxi
+- linked selection from list and map
 
 ### Further
-* add search bars
-* show how delayed the current data is
+- add search and quick filters
+- show data freshness/delay clearly
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  🚕 FleetWatch                                              🔔 3  ⚙ Settings│
-├─────────────────────────────────────────┬───────────────────────────────────┤
-│  👁 All  👁 Speeding (red)               │  STATISTICS                       │
-│  👁 Alert    👁 Idle (green)             │                                   │
-│                                         ├───────────────────────────────────┤
-│                                         │  TAXI LIST  [Search taxis...]     │
-│                                         │                                   │
-│                                         │                                   │
-│                  MAP                    │                                   │
-│                                         ├───────────────────────────────────┤
-│                                         │  TAXI DETAIL / HISTORY            │
-│                                  + –    │                                   │
-│                                         │                                   │
-└─────────────────────────────────────────┴───────────────────────────────────┘
-
-```
-
-
-
----
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Notes
+- Current dashboard state is held in memory by `dashboard-api`.
+- The SSE endpoint is the primary live update path for the browser dashboard.
