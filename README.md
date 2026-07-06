@@ -130,10 +130,10 @@ Additional Ideas:
 
 ### Statistics
 
-Important Features:
-- overall number of active taxis
-- overall fleet distance
-- overall average speed
+#### Additional Features
+* statistics per taxi (maybe combine with map: select one taxi and show the statistics and the location on the map)
+  * also show history of alerts for the selected taxi (store alerts in redis)
+  * select either in the list or on the map
 
 Additional Ideas:
 - per-taxi statistics in the detail panel
@@ -141,8 +141,9 @@ Additional Ideas:
 - linked selection from list and map
 
 ### Further
-- add search and quick filters
-- show data freshness/delay clearly
+* add search bars
+* show how delayed the current data is
+* sort taxi list by different features and use color map on the taxi points on the map accordingly (for example sort by speed and color faster taxis red -> would help visualize high speed streets)
 
 ## Notes
 - Current dashboard state is held in memory by `dashboard-api`.
