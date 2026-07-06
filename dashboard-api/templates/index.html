@@ -6,12 +6,6 @@
 <title>Taxi Fleet Monitoring</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-
-<!-- Marker clustering plugin -->
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css"/>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
-
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -181,18 +175,6 @@
   .toast-out { opacity: 0; transform: translateX(24px); }
   .toast-speeding { background: #dc2626; }
   .toast-alert { background: #d97706; }
-
-  /* Custom cluster bubble styling to match the app's palette */
-  .taxi-cluster {
-    display: flex; align-items: center; justify-content: center;
-    width: 40px; height: 40px; border-radius: 50%;
-    background: rgba(15, 23, 42, 0.9);
-    color: #fff; font-weight: 700; font-size: 13px;
-    border: 2px solid #fff;
-    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35);
-  }
-  .taxi-cluster.has-speeding { background: rgba(239, 68, 68, 0.92); }
-  .taxi-cluster.has-alert:not(.has-speeding) { background: rgba(245, 158, 11, 0.92); }
 </style>
 </head>
 <body>
@@ -301,36 +283,6 @@ L.marker([39.9163, 116.3972], {
     iconAnchor: [40, 10],
   }),
 }).addTo(map);
-
-/* ---------------------------------------------------------------------
-   MARKER CLUSTERING
-   - Individual taxi markers are added to this cluster group instead of
-     directly to the map.
-   - disableClusteringAtZoom keeps clustering off once you're zoomed in
-     enough to want per-taxi orientation/status again.
-   - The iconCreateFunction colors the cluster bubble red/amber if any
-     taxi inside it is speeding/alerting, so problems stay visible even
-     while clustered.
---------------------------------------------------------------------- */
-const markerClusterGroup = L.markerClusterGroup({
-  maxClusterRadius: 60,
-  disableClusteringAtZoom: 15,
-  spiderfyOnMaxZoom: true,
-  showCoverageOnHover: false,
-  zoomToBoundsOnClick: true,
-  iconCreateFunction: function (cluster) {
-    const childMarkers = cluster.getAllChildMarkers();
-    const hasSpeeding = childMarkers.some(m => m._status === "speeding");
-    const hasAlert = childMarkers.some(m => m._status === "alert");
-    const cls = "taxi-cluster" + (hasSpeeding ? " has-speeding" : hasAlert ? " has-alert" : "");
-    return L.divIcon({
-      html: `<div class="${cls}">${cluster.getChildCount()}</div>`,
-      className: "",
-      iconSize: [40, 40],
-    });
-  },
-});
-map.addLayer(markerClusterGroup);
 
 const markers = {};
 const taxiTrails = {};
@@ -446,19 +398,14 @@ function upsertMarker(t, status) {
     markers[t.taxi_id].setLatLng([lat, lon]);
     markers[t.taxi_id].setIcon(icon);
     markers[t.taxi_id].bindTooltip(tip, { sticky: true });
-    markers[t.taxi_id]._status = status;
-    // Cluster group needs to know a child marker moved/changed status
-    // so it can recompute cluster bounds and re-render the bubble icon.
-    markerClusterGroup.refreshClusters(markers[t.taxi_id]);
   } else {
-    const marker = L.marker([lat, lon], { icon })
+    markers[t.taxi_id] = L.marker([lat, lon], { icon })
+      .addTo(map)
       .bindTooltip(tip, { sticky: true })
       .on("click", () => selectTaxi(t.taxi_id));
-    marker._status = status;
-    markers[t.taxi_id] = marker;
-    markerClusterGroup.addLayer(marker);
   }
 
+  markers[t.taxi_id]._status = status;
   applyFilterToMarker(t.taxi_id);
 
   if (selected) updateTrailLine(t.taxi_id);
@@ -468,14 +415,9 @@ function applyFilterToMarker(id) {
   const marker = markers[id];
   if (!marker) return;
   const visible = activeFilter === "all" || marker._status === activeFilter;
-  // Filtering with clustering: add/remove from the cluster group entirely,
-  // since setOpacity doesn't play well with clustered markers.
-  const inGroup = markerClusterGroup.hasLayer(marker);
-  if (visible && !inGroup) {
-    markerClusterGroup.addLayer(marker);
-  } else if (!visible && inGroup) {
-    markerClusterGroup.removeLayer(marker);
-  }
+  marker.setOpacity(visible ? 1 : 0);
+  const el = marker.getElement();
+  if (el) el.style.pointerEvents = visible ? "auto" : "none";
 }
 
 function applyFilters() {
@@ -486,7 +428,7 @@ function removeStaleMarkers(activeTaxiIds) {
   const activeSet = new Set(activeTaxiIds);
   Object.keys(markers).forEach(id => {
     if (!activeSet.has(id)) {
-      markerClusterGroup.removeLayer(markers[id]);
+      map.removeLayer(markers[id]);
       delete markers[id];
       delete taxiTrails[id];
       if (id === selectedTaxiId) deselectTaxi();
@@ -504,13 +446,7 @@ function updateTrailLine(id) {
 
 function selectTaxi(id) {
   selectedTaxiId = id;
-  if (markers[id]) {
-    // If the marker is currently absorbed into a cluster bubble,
-    // zoomToShowLayer will zoom/spiderfy until it's visible, then pan to it.
-    markerClusterGroup.zoomToShowLayer(markers[id], () => {
-      map.panTo(markers[id].getLatLng());
-    });
-  }
+  if (markers[id]) map.panTo(markers[id].getLatLng());
   updateTrailLine(id);
   Object.keys(markers).forEach(mid => {
     markers[mid].setIcon(taxiCarIcon(markers[mid]._status, mid === selectedTaxiId, bearings[mid] || 0));

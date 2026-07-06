@@ -1,4 +1,4 @@
-FROM flink:1.18.1-scala_2.12-java11
+FROM flink:1.20.1-scala_2.12-java21
 
 RUN apt-get update && \
     apt-get install -y python3 python3-pip wget && \
