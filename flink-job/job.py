@@ -20,21 +20,27 @@ import json
 import math
 from datetime import datetime
 from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.kafka import KafkaSource, KafkaOffsetsInitializer
+from pyflink.datastream.connectors.kafka import (
+    KafkaSource,
+    KafkaSink,
+    KafkaRecordSerializationSchema,
+    KafkaOffsetsInitializer,
+)
 from pyflink.common.serialization import SimpleStringSchema
-from pyflink.common import WatermarkStrategy, Types, Time
-from pyflink.datastream.functions import KeyedProcessFunction, ProcessWindowFunction, MapFunction
+from pyflink.common import WatermarkStrategy, Types
+from pyflink.datastream.functions import KeyedProcessFunction, CoProcessFunction, MapFunction
 from pyflink.datastream.state import ValueStateDescriptor
-from pyflink.datastream.window import TumblingProcessingTimeWindows
 
 KAFKA_BROKER        = "kafka:9092"
-KAFKA_TOPIC         = "taxi_location"
-SPEED_LIMIT         = 50.0   # km/h
-WARNING_RADIUS_KM   = 10.0
-DISCARD_RADIUS_KM   = 15.0
-FORBIDDEN_CITY_LAT  = 39.9165
-FORBIDDEN_CITY_LON  = 116.4074
-LOCATION_WINDOW_SEC = 5
+KAFKA_TOPIC               = "taxi_location"
+DASHBOARD_UPDATES_TOPIC   = "dashboard_taxi_updates"
+DASHBOARD_ALERTS_TOPIC    = "dashboard_alerts"
+SPEED_LIMIT               = 50.0   # km/h
+WARNING_RADIUS_KM         = 10.0
+DISCARD_RADIUS_KM         = 15.0
+FORBIDDEN_CITY_LAT        = 39.9165
+FORBIDDEN_CITY_LON        = 116.4074
+LOCATION_WINDOW_SEC       = 5
 
 
 def haversine(loc1, loc2):
@@ -205,73 +211,83 @@ class WriteDistanceToRedis(MapFunction):
 
 
 # ===========================================================================
-# Op5 — Propagate information to dashboard (Nimisha Jethva)
+# Op5 — Combine metrics and produce Kafka dashboard events
 # ===========================================================================
-class PropagateInfoToDashboard(ProcessWindowFunction):
+class CombineTaxiMetricsOperator(CoProcessFunction):
     """
-    Tumbling 5-second window over ALL taxis.
-    Calculates:
-      - Amount of all currently driving taxis
-      - Overall distance covered by all taxis
-    Forwards aggregated data to dashboard every 5 seconds.
-    """
-
-    def process(self, key, context, elements):
-        seen = {}
-        for s in elements:
-            e = json.loads(s)
-            taxi_id = e.get("taxi_id")
-            if taxi_id:
-                seen[taxi_id] = e
-
-        active_taxis   = len(seen)
-        total_distance = sum(
-            float(e.get("overall_distance", 0)) for e in seen.values()
-        )
-
-        # print(f"[Op5] Active taxis: {active_taxis}, "
-        #       f"Total distance: {total_distance:.2f} km")
-
-        yield json.dumps({
-            "type":           "aggregate",
-            "active_taxis":   active_taxis,
-            "total_distance": round(total_distance, 2),
-            "window_end":     context.window().end,
-        })
-
-
-# ===========================================================================
-# Op5b — Propagate location to dashboard (Aishwarya)
-# ===========================================================================
-class PropagateLocationOperator(KeyedProcessFunction):
-    """
-    Forwards the location of each taxi every 5 seconds.
-    All location updates in between are skipped.
+    Combines average speed and overall distance into a single taxi update.
     """
 
     def open(self, runtime_context):
-        self.last_sent_ts = runtime_context.get_state(
-            ValueStateDescriptor("last_sent_ts", Types.LONG()))
+        self.last_avg = runtime_context.get_state(
+            ValueStateDescriptor("last_avg", Types.DOUBLE()))
+        self.last_distance = runtime_context.get_state(
+            ValueStateDescriptor("last_distance", Types.STRING()))
 
-    def process_element(self, record_str, ctx):
-        record = json.loads(record_str)
-        taxi   = record["taxi_id"]
-        lat    = record["lat"]
-        lon    = record["lon"]
+    def _emit_combined(self, taxi_id, avg_speed, distance_record):
+        if distance_record is None or avg_speed is None:
+            return
+        distance_data = json.loads(distance_record)
+        combined = {
+            "taxi_id":          taxi_id,
+            "timestamp":        distance_data.get("timestamp"),
+            "lat":              distance_data.get("lat"),
+            "lon":              distance_data.get("lon"),
+            "speed":            distance_data.get("speed", 0),
+            "average_speed":    round(avg_speed, 2),
+            "overall_distance": distance_data.get("overall_distance", 0),
+        }
+        yield json.dumps(combined)
 
-        current_ts = int(datetime.fromisoformat(record["timestamp"]).timestamp())
-        last_ts    = self.last_sent_ts.value()
+    def process_element1(self, avg_record_str, ctx):
+        record = json.loads(avg_record_str)
+        taxi = record["taxi_id"]
+        avg_speed = float(record.get("average_speed", 0))
+        self.last_avg.update(avg_speed)
 
-        if last_ts is None or (current_ts - last_ts) >= 5:
-            self.last_sent_ts.update(current_ts)
-#            print(f"[Op5b] Taxi {taxi} location: lat={lat}, lon={lon}")
-            yield json.dumps({
-                "type":      "location",
-                "taxi_id":   taxi,
-                "lat":       lat,
-                "lon":       lon,
-                "timestamp": record["timestamp"]
-            })
+        distance_record = self.last_distance.value()
+        if distance_record is not None:
+            yield from self._emit_combined(taxi, avg_speed, distance_record)
+
+    def process_element2(self, distance_record_str, ctx):
+        record = json.loads(distance_record_str)
+        taxi = record["taxi_id"]
+        self.last_distance.update(distance_record_str)
+
+        avg_speed = self.last_avg.value()
+        if avg_speed is not None:
+            yield from self._emit_combined(taxi, avg_speed, distance_record_str)
+
+
+def generate_alert(record_str):
+    record = json.loads(record_str)
+    taxi_id = record.get("taxi_id")
+    lat = float(record.get("lat", 0))
+    lon = float(record.get("lon", 0))
+    speed = float(record.get("speed", 0))
+
+    alerts = []
+    if speed > SPEED_LIMIT:
+        alerts.append("SPEEDING")
+
+    distance = haversine((FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
+    if distance > DISCARD_RADIUS_KM:
+        alerts.append("AREA_EXIT")
+    elif distance > WARNING_RADIUS_KM:
+        alerts.append("AREA_WARNING")
+
+    if not alerts:
+        return None
+
+    return json.dumps({
+        "taxi_id": taxi_id,
+        "timestamp": record.get("timestamp"),
+        "lat": lat,
+        "lon": lon,
+        "speed": round(speed, 2),
+        "distance_from_center": round(distance, 2),
+        "alerts": alerts
+    })
 
 
 # ===========================================================================
@@ -345,33 +361,57 @@ def main():
     avg_speed_stream.map(WriteAvgToRedis(), output_type=Types.STRING())
     distance_stream.map(WriteDistanceToRedis(), output_type=Types.STRING())
 
-    # Op5 — Propagate info to dashboard (Nimisha)
-    agg_stream = (distance_stream
-        .key_by(lambda msg: "all")
-        .window(TumblingProcessingTimeWindows.of(
-            Time.seconds(LOCATION_WINDOW_SEC)))
-        .process(PropagateInfoToDashboard(), output_type=Types.STRING())
+    # Op5 — Combine metrics and send taxi updates
+    taxi_update_stream = (avg_speed_stream
+        .connect(distance_stream)
+        .key_by(
+            lambda msg: json.loads(msg)["taxi_id"],
+            lambda msg: json.loads(msg)["taxi_id"],
+        )
+        .process(CombineTaxiMetricsOperator(), output_type=Types.STRING())
     )
 
-    # Op5b — Propagate location every 5s (Aishwarya)
-    location_stream = (speed_stream
-        .key_by(lambda msg: json.loads(msg)["taxi_id"])
-        .process(PropagateLocationOperator(), output_type=Types.STRING())
+    # Op5 — Emit alerts immediately
+    alert_stream = (speed_stream
+        .map(generate_alert, output_type=Types.STRING())
+        .filter(lambda x: x is not None)
     )
 
-    # Op6/7/8 — Notify speeding/zone, discard (Divya)
+    taxi_update_sink = (KafkaSink.builder()
+        .set_bootstrap_servers(KAFKA_BROKER)
+        .set_record_serializer(
+            KafkaRecordSerializationSchema.builder()
+            .set_topic(DASHBOARD_UPDATES_TOPIC)
+            .set_value_serialization_schema(SimpleStringSchema())
+            .build()
+        )
+        .build())
+
+    alert_sink = (KafkaSink.builder()
+        .set_bootstrap_servers(KAFKA_BROKER)
+        .set_record_serializer(
+            KafkaRecordSerializationSchema.builder()
+            .set_topic(DASHBOARD_ALERTS_TOPIC)
+            .set_value_serialization_schema(SimpleStringSchema())
+            .build()
+        )
+        .build())
+
+    taxi_update_stream.sink_to(taxi_update_sink)
+    alert_stream.sink_to(alert_sink)
+
+    # Print stream outputs for debugging and monitoring
+    speed_stream.print()
+    avg_speed_stream.print()
+    distance_stream.print()
+    taxi_update_stream.print()
+    alert_stream.print()
+
     filtered_stream = (speed_stream
         .map(notify_and_filter, output_type=Types.STRING())
         .filter(lambda x: x is not None)
     )
-
-    # Print all outputs for feedback
-    speed_stream.print()
-    avg_speed_stream.print()
-    distance_stream.print()
-    agg_stream.print()        # Op5 
-    location_stream.print()   # Op5b 
-    filtered_stream.print()   # Op6/7/8
+    filtered_stream.print()
 
     env.execute("Taxi Fleet Monitoring")
 
