@@ -17,20 +17,26 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     volumes:
       - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
 
   kafka-init:
     image: apache/kafka:3.7.0
     container_name: kafka-init
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      echo 'kafka_init:Waiting for Kafka...' &&
-      sleep 10 &&
+      echo 'kafka-init: creating topics...' &&
       /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic taxi_location --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic dashboard_taxi_updates --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic dashboard_alerts --bootstrap-server kafka:9092 --partitions 20 --replication-factor 1 &&
-      echo 'kafka-init:Topics created!'
+      echo 'kafka-init: topics created!'
       "
     restart: "no"
 
@@ -38,8 +44,10 @@ services:
     build: ./kafka-producer
     container_name: producer
     depends_on:
-      - kafka
-      - kafka-init
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       KAFKA_BROKER: kafka:9092
     volumes:
@@ -53,7 +61,10 @@ services:
       - "8081:8081"
     command: jobmanager
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
@@ -74,6 +85,24 @@ services:
         parallelism.default: 4
     volumes:
       - ./flink-job:/opt/flink-job
+
+  flink-job-submit:
+    build: ./flink-job
+    container_name: flink-job-submit
+    depends_on:
+      - flink-jobmanager
+      - flink-taskmanager
+    entrypoint: >
+      /bin/sh -c "
+      echo 'flink-job-submit: waiting for JobManager REST API...' &&
+      until flink list -m flink-jobmanager:8081 > /dev/null 2>&1; do sleep 2; done &&
+      echo 'flink-job-submit: submitting job...' &&
+      flink run -d -m flink-jobmanager:8081 -py /opt/flink-job/job.py &&
+      echo 'flink-job-submit: job submitted!'
+      "
+    volumes:
+      - ./flink-job:/opt/flink-job
+    restart: "no"
 
   redis:
       image: redis:7
