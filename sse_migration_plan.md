@@ -1,111 +1,91 @@
-# SSE Migration Plan (Pre-Implementation)
 
-## Goal
-Switch dashboard live updates from periodic GET polling to Server-Sent Events (SSE) where it makes sense, specifically for the data currently refreshed every 5 seconds across dashboards.
 
-Also add a placeholder GET endpoint for fetching data for one specific taxi, intended for one dashboard view on demand.
+---
 
-## Current Baseline (Observed)
-- Frontend polls every 5 seconds with:
-	- `GET /api/taxis`
-	- `GET /api/stats`
-	- `GET /api/alerts`
-- Backend stores in-memory state from Kafka topics:
-	- `dashboard_taxi_updates`
-	- `dashboard_alerts`
+# Overall Statistics Operator Plan (Editable Draft)
+
+## Problem to Solve
+The dashboard also needs a global summary, not just per-taxi updates. The missing operator should:
+- count how many taxis are currently driving,
+- aggregate total distance covered by all taxis,
+- keep track of each taxi's latest timestamp,
+- drop taxis whose last timestamp is older than one hour,
+- forward that global snapshot to the dashboard.
+
+## Recommendation
+Use a dedicated Flink operator for the overall statistics instead of folding this into `CombineTaxiMetricsOperator`.
+
+Reason:
+- `CombineTaxiMetricsOperator` is a per-taxi merge/join step.
+- overall statistics are cross-taxi aggregates.
+- keeping them separate makes the code easier to reason about and avoids mixing concerns.
 
 ## Proposed Implementation Steps
 
-### 1) Define SSE contract
-- Decide stream structure:
-	- Option A: one unified SSE endpoint sending all dashboard data in one event payload.
-	- Option B: multiple SSE endpoints (stats/taxis/alerts split).
-- Define event names and payload schema (example: `snapshot`, `stats`, `alerts`, `heartbeat`, `error`).
-- Define emission interval policy:
-	- push every 5 seconds (to match current UX),
-	- or push on change + periodic heartbeat.
+### 1) Define the input for global stats
+- Feed the operator from the stream that already contains the fields needed for aggregation.
+- Prefer a single source of truth for distance updates so the global totals are not recomputed in multiple places.
+- Decide whether the operator should consume:
+  - taxi update events after Op5, or
+  - the distance stream directly.
 
-    -> Go with option B, every 5 seconds
+	-> Editable choice: [ ] taxi update stream  [ ] distance stream
 
-### 2) Backend SSE endpoint(s) in FastAPI
-- Add SSE route(s), likely under `/api/stream/...`.
-- Implement async generator that yields properly formatted SSE messages:
-	- `event: <name>`
-	- `data: <json-string>`
-	- blank line terminator.
-- Handle disconnects cleanly (`request.is_disconnected()`).
-- Keep GET endpoints initially for backward compatibility during migration.
+### 2) Maintain global state
+- Track the current number of active taxis.
+- Track the accumulated distance across all taxis.
+- Track the latest timestamp per taxi so old taxis can be evicted.
+- Remove taxis whose last seen timestamp is older than 1 hour.
+- If needed, track the latest timestamp for the emitted snapshot.
+- Use keyed state with a shared key if the operator must run in parallel but still represent one global view.
 
-    -> sounds good
+	-> Editable choice: [ ] singleton/global key  [ ] operator chain only  [ ] other: __________
 
-### 3) Data broadcasting strategy
-- Choose initial approach:
-	- Simple: each client independently reads current in-memory state every 5 seconds.
-	- Optimized: shared broadcast queue/topic in app process to avoid repeated work per client.
-- Add lightweight heartbeat to keep connections active through proxies.
+### 3) Decide what “currently driving taxis” means
+- Option A: taxis whose most recent timestamp is within the last hour.
+- Option B: taxis that are present in the latest in-memory state from the dashboard topic.
+- Option C: taxis that emitted a distance event recently enough to still count as active.
 
-    -> I don't understand. What is this about?
+	-> Recommended default: Option A, because it matches the one-hour cutoff and is simplest to implement and explain.
 
-### 4) Frontend migration (dashboard)
-- Replace `setInterval(refresh, 5000)` polling with `EventSource` subscription.
-- Update map/stat/alerts rendering from incoming SSE payload(s).
-- Add automatic reconnect handling and fallback behavior if stream unavailable. -> omment out for now
-- Optional temporary fallback: keep polling only when SSE fails repeatedly. -> no I want a minimal working version that I can understand. So avoid unnecessary features.
+### 4) Emit dashboard snapshots
+- Build a compact JSON payload for the dashboard API.
+- Suggested fields:
+  - `active_taxis`
+  - `overall_distance`
+  - `timestamp`
+- Consider including a per-taxi `last_seen` map internally, even if the dashboard only consumes the summary.
+- Emit on each relevant update, or on a fixed interval if the dashboard should update less frequently.
 
-### 5) Placeholder endpoint for one taxi
-- Add `GET /api/taxis/{taxi_id}` placeholder endpoint.
-- Return predictable shape even if implementation is minimal:
-	- success payload for existing taxi,
-	- clear `404` (or empty object, depending on decision) for missing taxi.
-- Keep endpoint focused on one-dashboard on-demand request path.
+	-> Editable choice: [ ] on every update  [ ] every 5s  [ ] other: __________
 
-### 6) Documentation updates
-- Update API docs in:
-	- root `README.md`
-	- `dashboard-api/README.md`
-- Document SSE endpoint usage and expected event payloads.
-- Mention placeholder status and intended future expansion for per-taxi detail.
+### 5) Add a sink or topic for the stats stream
+- Publish the global stats to a dedicated Kafka topic later, after the operator behavior is settled.
+- For now, keep the sink as a follow-up step so the core timestamp-retention logic can be implemented first.
+- When added, let the dashboard API consume that topic and expose it through the stats endpoint and/or SSE.
 
-### 7) Validation and test checklist
-- Verify stream connects and stays open.
-- Verify updates appear at required cadence.
-- Verify browser refresh/reconnect behavior.
-- Verify no duplicate markers/alert artifacts after migration.
-- Verify placeholder taxi endpoint behavior for existing and missing IDs.
+	-> Editable choice: [ ] new Kafka topic  [ ] reuse existing topic  [ ] other: __________
 
-    -> Let me do these steps, but advise me on how to do them.
+### 6) Wire the dashboard API
+- Add in-memory state for the new global stats topic.
+- Expose the latest snapshot through the dashboard response path.
+- If SSE is in use, stream the global stats as a separate event from per-taxi updates.
 
-## Proposed API Shape (Draft)
-- `GET /api/stream/dashboard` (SSE): stream dashboard updates.
-- `GET /api/taxis/{taxi_id}` (placeholder): single taxi on demand.
-- Keep existing:
-	- `GET /api/taxis`
-	- `GET /api/stats`
-	- `GET /api/alerts`
+### 7) Validate the behavior
+- Confirm the count increases when taxis start moving and decreases or resets according to the chosen definition.
+- Confirm the total distance matches the sum of incoming taxi distances.
+- Confirm the dashboard receives the global stats independently from the per-taxi updates.
 
-## Open Questions (Please Edit/Answer)
-1. SSE granularity: Do you want one unified stream endpoint or separate streams per widget/data type?
-seperate streams
-2. Cadence: Should SSE send data strictly every 5 seconds, or send on change with heartbeat?
-every 5 seconds
-3. Backward compatibility: Should I keep existing polling GET endpoints fully supported after migration, or treat them as temporary fallback only?
-yes keep them for now
-4. Placeholder endpoint contract: For `GET /api/taxis/{taxi_id}`, do you want:
-	 - current latest snapshot only,
-	 - or a richer placeholder response shape (e.g., include last alerts, derived stats, history placeholder fields)?
-first option is fine for now
-5. Missing taxi behavior: Should non-existent taxi return `404`, or `200` with `{ "found": false }`?
-yes
-6. Dashboard scope: Is the current `index.html` the only dashboard to migrate now, or are additional dashboard clients expected immediately?
-no its the only one for now
-7. Client strategy: Should frontend include automatic polling fallback if SSE cannot connect, or fail visibly and require manual retry?
-- fail visibly. Do not include the old polling anymore.
-8. Event naming preference: Any naming convention you want (e.g., `dashboard_snapshot`, `alerts_update`)?
-same as before?
-9. Connection limits: Any expected high number of concurrent clients that should influence the backend strategy now?
-no, ignore for now
-10. Should the placeholder taxi endpoint include input validation constraints on `taxi_id` format now, or keep permissive for now?
-sure, but keep it simple
+## Open Questions for Editing
+1. Should “currently driving taxis” mean active in the current window, active since startup, or active according to a heartbeat-like rule?
+2. Should the global stats be emitted continuously or only when a taxi update arrives?
+3. Should the global statistics use a new Kafka topic or reuse `dashboard_taxi_updates`?
+4. Should the dashboard show the global stats in the same panel as per-taxi data or a separate summary card?
 
-## Next Step
-After you edit this file with decisions, I will implement based on your finalized choices.
+## Suggested Minimal Path
+If you want the simplest version first, implement:
+- a dedicated global-stats operator,
+- per-taxi timestamp tracking with a 1-hour eviction rule,
+- one new Kafka topic later,
+- one dashboard summary card,
+- no extra history or smoothing logic.
