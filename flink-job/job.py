@@ -205,6 +205,44 @@ class CalculateDistanceOperator(KeyedProcessFunction):
 
 
 # ===========================================================================
+# Op3b — Overall taxi distance aggregate (simple standalone metric)
+# ===========================================================================
+class OverallTaxiAggregateOperator(KeyedProcessFunction):
+    """
+    Tracks the latest distance per taxi and emits the overall taxi count and
+    total distance across all taxis.
+
+    Disclaimer: Does not exclude taxis outside of the 15km radius and taxis that are stale.
+    """
+
+    def open(self, runtime_context):
+        self.aggregate_state = runtime_context.get_state(
+            ValueStateDescriptor("aggregate_state", Types.STRING()))
+
+    def process_element(self, record_str, ctx):
+        record = json.loads(record_str)
+        taxi_id = record["taxi_id"]
+        taxi_distance = float(record.get("overall_distance", 0) or 0)
+
+        raw_state = self.aggregate_state.value()
+        distances = json.loads(raw_state) if raw_state else {}
+        distances[taxi_id] = taxi_distance
+
+        overall_taxis = len(distances)
+        overall_distance = round(sum(distances.values()), 2)
+
+        self.aggregate_state.update(json.dumps({
+            "overall_taxis": overall_taxis,
+            "overall_distance": overall_distance
+        }))
+
+        yield json.dumps({
+            "overall_taxis": overall_taxis,
+            "overall_distance": overall_distance,
+        })
+
+
+# ===========================================================================
 # Op4 — Store to Redis (Mazhar)
 # ===========================================================================
 class WriteAvgToRedis(MapFunction):
@@ -307,36 +345,6 @@ def generate_alert(record_str):
     })
 
 
-# ===========================================================================
-# Op6/7/8 — Notify speeding, zone violations, discard (Divya)
-# ===========================================================================
-def notify_and_filter(record):
-    try:
-        data      = json.loads(record)
-        taxi_id   = data.get("taxi_id")
-        lat       = float(data.get("lat", 0))
-        lon       = float(data.get("lon", 0))
-        speed_kmh = float(data.get("speed", 0))
-
-        # Op6 — Notify if speeding
-        if speed_kmh > SPEED_LIMIT:
-            print(f"[Op6] SPEEDING: Taxi {taxi_id} at {speed_kmh:.2f} km/h")
-
-        # Op7/8 — Check distance from Forbidden City
-        distance = haversine(
-            (FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
-
-        if distance > DISCARD_RADIUS_KM:
-            print(f"[Op8] DISCARD: Taxi {taxi_id} is {distance:.1f} km from FC")
-            return None
-        elif distance > WARNING_RADIUS_KM:
-            print(f"[Op7] WARNING: Taxi {taxi_id} is {distance:.1f} km from FC")
-
-    except Exception as e:
-        print(f"Error: {e}")
-
-    return record
-
 
 def main():
     env = StreamExecutionEnvironment.get_execution_environment()
@@ -372,6 +380,12 @@ def main():
     distance_stream = (speed_stream
         .key_by(lambda msg: json.loads(msg)["taxi_id"])
         .process(CalculateDistanceOperator(), output_type=Types.STRING())
+    )
+
+    # Op3b — Overall taxi count and distance aggregate
+    aggregate_stream = (distance_stream
+        .key_by(lambda _: "all")
+        .process(OverallTaxiAggregateOperator(), output_type=Types.STRING())
     )
 
     # Op4 — Store to Redis (Mazhar)
@@ -423,12 +437,6 @@ def main():
     distance_stream.print()
     taxi_update_stream.print()
     alert_stream.print()
-
-    filtered_stream = (speed_stream
-        .map(notify_and_filter, output_type=Types.STRING())
-        .filter(lambda x: x is not None)
-    )
-    filtered_stream.print()
 
     env.execute("Taxi Fleet Monitoring")
 
