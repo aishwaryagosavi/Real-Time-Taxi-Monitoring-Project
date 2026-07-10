@@ -38,8 +38,8 @@ DASHBOARD_ALERTS_TOPIC    = "dashboard_alerts"
 SPEED_LIMIT               = 50.0   # km/h
 WARNING_RADIUS_KM         = 10.0
 DISCARD_RADIUS_KM         = 15.0
-FORBIDDEN_CITY_LAT        = 39.9165
-FORBIDDEN_CITY_LON        = 116.4074
+FORBIDDEN_CITY_LAT        = 39.9163
+FORBIDDEN_CITY_LON        = 116.3972
 LOCATION_WINDOW_SEC       = 5
 
 
@@ -51,6 +51,33 @@ def haversine(loc1, loc2):
     dlon = lon2 - lon1
     a = math.sin(dlat/2)**2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon/2)**2
     return R * 2 * math.asin(math.sqrt(a))
+
+
+def build_violation_flags(record):
+    lat = float(record.get("lat", 0) or 0)
+    lon = float(record.get("lon", 0) or 0)
+    speed = float(record.get("speed", 0) or 0)
+
+    distance = haversine((FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
+    speeding = speed > SPEED_LIMIT
+    left = distance > DISCARD_RADIUS_KM
+    near_boundary = WARNING_RADIUS_KM < distance <= DISCARD_RADIUS_KM
+
+    alerts = []
+    if speeding:
+        alerts.append("SPEEDING")
+    if left:
+        alerts.append("AREA_EXIT")
+    elif near_boundary:
+        alerts.append("AREA_WARNING")
+
+    return {
+        "distance_from_center": round(distance, 2),
+        "speeding": speeding,
+        "near_boundary": near_boundary,
+        "left": left,
+        "violation_types": alerts,
+    }
 
 
 # ===========================================================================
@@ -237,6 +264,7 @@ class CombineTaxiMetricsOperator(CoProcessFunction):
             "average_speed":    round(avg_speed, 2),
             "overall_distance": distance_data.get("overall_distance", 0),
         }
+        combined.update(build_violation_flags(combined))
         yield json.dumps(combined)
 
     def process_element1(self, avg_record_str, ctx):
@@ -261,32 +289,21 @@ class CombineTaxiMetricsOperator(CoProcessFunction):
 
 def generate_alert(record_str):
     record = json.loads(record_str)
-    taxi_id = record.get("taxi_id")
-    lat = float(record.get("lat", 0))
-    lon = float(record.get("lon", 0))
-    speed = float(record.get("speed", 0))
-
-    alerts = []
-    if speed > SPEED_LIMIT:
-        alerts.append("SPEEDING")
-
-    distance = haversine((FORBIDDEN_CITY_LAT, FORBIDDEN_CITY_LON), (lat, lon))
-    if distance > DISCARD_RADIUS_KM:
-        alerts.append("AREA_EXIT")
-    elif distance > WARNING_RADIUS_KM:
-        alerts.append("AREA_WARNING")
-
-    if not alerts:
+    flags = build_violation_flags(record)
+    if not flags["violation_types"]:
         return None
 
     return json.dumps({
-        "taxi_id": taxi_id,
+        "taxi_id": record.get("taxi_id"),
         "timestamp": record.get("timestamp"),
-        "lat": lat,
-        "lon": lon,
-        "speed": round(speed, 2),
-        "distance_from_center": round(distance, 2),
-        "alerts": alerts
+        "lat": float(record.get("lat", 0) or 0),
+        "lon": float(record.get("lon", 0) or 0),
+        "speed": round(float(record.get("speed", 0) or 0), 2),
+        "distance_from_center": flags["distance_from_center"],
+        "speeding": flags["speeding"],
+        "near_boundary": flags["near_boundary"],
+        "left": flags["left"],
+        "alerts": flags["violation_types"],
     })
 
 

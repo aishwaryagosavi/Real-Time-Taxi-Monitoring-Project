@@ -9,9 +9,9 @@ import redis
 app = Flask(__name__)
 redis_client = redis.Redis(host='127.0.0.1', port=6379, db=0, decode_responses=True)
 
-# Forbidden City Beijing: ~39.9165°N, ~116.4074°E
-FORBIDDEN_CITY_LAT = 39.9165
-FORBIDDEN_CITY_LON = 116.4074
+# Forbidden City Beijing
+FORBIDDEN_CITY_LAT = 39.9163
+FORBIDDEN_CITY_LON = 116.3972
 WARNING_RADIUS_KM = 10
 DISCARD_RADIUS_KM = 15
 SPEED_LIMIT_KMH = 50
