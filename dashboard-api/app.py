@@ -19,10 +19,8 @@ templates = Jinja2Templates(directory="templates")
 
 taxi_state: Dict[str, Dict] = {}
 alerts: List[Dict] = []
-cleanup_state = {
-    "stale_taxis": 0,
-    "outside_taxis": 0,
-}
+stale_taxi_ids: set[str] = set()
+outside_taxi_ids: set[str] = set()
 aggregate_state = {
     "active_taxis": 0,
     "stale_taxis": 0,
@@ -65,48 +63,55 @@ def get_simulated_now() -> float | None:
     return max(valid_timestamps) if valid_timestamps else None
 
 
-def prune_inactive_or_outside_taxis(now: float | None = None) -> Dict[str, int]:
-    global taxi_state
+def refresh_taxi_classification(now: float | None = None) -> Dict[str, int]:
+    global taxi_state, stale_taxi_ids, outside_taxi_ids
 
     current_time = now if now is not None else get_simulated_now()
-    stale_removed = 0
-    outside_removed = 0
+    stale_threshold = current_time - STALE_TAXI_TIMEOUT_SEC if current_time is not None else None
 
-    for taxi_id, taxi in list(taxi_state.items()):
+    for taxi_id, taxi in taxi_state.items():
         if taxi.get("left"):
-            outside_removed += 1
-            taxi_state.pop(taxi_id, None)
+            outside_taxi_ids.add(taxi_id)
+            stale_taxi_ids.discard(taxi_id)
+            taxi["outside"] = True
+            taxi["stale"] = False
             continue
 
+        outside_taxi_ids.discard(taxi_id)
+
         if current_time is None:
+            taxi["outside"] = False
+            taxi["stale"] = taxi_id in stale_taxi_ids
             continue
 
         taxi_timestamp = parse_timestamp_seconds(taxi.get("timestamp"))
-        stale_threshold = current_time - STALE_TAXI_TIMEOUT_SEC
-        if taxi_timestamp is not None and taxi_timestamp < stale_threshold:
-            stale_removed += 1
-            taxi_state.pop(taxi_id, None)
+        is_stale = taxi_timestamp is not None and taxi_timestamp < stale_threshold
+        if is_stale:
+            stale_taxi_ids.add(taxi_id)
+        else:
+            stale_taxi_ids.discard(taxi_id)
+
+        taxi["outside"] = False
+        taxi["stale"] = is_stale
 
     return {
-        "stale_taxis": stale_removed,
-        "outside_taxis": outside_removed,
+        "stale_taxis": len(stale_taxi_ids),
+        "outside_taxis": len(outside_taxi_ids),
     }
 
 
-def update_aggregate_if_needed(cleanup_counts: Dict[str, int] | None = None, now: float | None = None) -> None:
-    global aggregate_state, last_aggregate_emit, cleanup_state
-    if cleanup_counts is not None:
-        cleanup_state = cleanup_counts
-    elif now is None:
+def update_aggregate_if_needed(now: float | None = None) -> None:
+    global aggregate_state, last_aggregate_emit
+    if now is None:
         return
 
     total_distance = sum(
         float(item.get("overall_distance", 0) or 0) for item in taxi_state.values()
     )
     aggregate_state = {
-        "active_taxis": len(taxi_state),
-        "stale_taxis": cleanup_state["stale_taxis"],
-        "outside_taxis": cleanup_state["outside_taxis"],
+        "active_taxis": max(0, len(taxi_state) - len(stale_taxi_ids) - len(outside_taxi_ids)),
+        "stale_taxis": len(stale_taxi_ids),
+        "outside_taxis": len(outside_taxi_ids),
         "total_distance": round(total_distance, 2),
         "last_updated": int(now) if now is not None else 0,
     }
@@ -155,8 +160,8 @@ async def sse_dashboard_generator(request: Request) -> AsyncGenerator[str, None]
 
         simulated_now = get_simulated_now()
         wall_clock_now = datetime.now().timestamp()
-        cleanup_counts = prune_inactive_or_outside_taxis(simulated_now)
-        update_aggregate_if_needed(cleanup_counts, wall_clock_now)
+        refresh_taxi_classification(simulated_now)
+        update_aggregate_if_needed(wall_clock_now)
 
         payload = {
             "taxis": list(taxi_state.values()),

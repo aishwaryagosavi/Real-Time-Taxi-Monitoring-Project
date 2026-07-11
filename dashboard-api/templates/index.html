@@ -362,6 +362,7 @@ const latestTaxisById = {};
 const latestAlertByTaxi = {};
 const violationFirstSeen = new Map();
 const speedAlertKeepUntil = new Map();
+const lastSpeedingSpeedByTaxi = new Map();
 const alertPopupShown = new Map();
 let lastStatusMap = {};
 let violationStateByTaxi = {};
@@ -371,7 +372,10 @@ let activeFilter = "all";
 const SPEED_ALERT_RETENTION_MS = 5 * 60 * 1000;
 
 function statusColor(status) {
-  return status === "speeding" ? "#ef4444" : status === "alert" ? "#f59e0b" : "#22c55e";
+  if (status === "speeding") return "#ef4444";
+  if (status === "alert") return "#f59e0b";
+  if (status === "stale") return "#64748b";
+  return "#22c55e";
 }
 
 function calcBearing(lat1, lon1, lat2, lon2) {
@@ -416,16 +420,18 @@ function computeStatuses(taxis, alertsList) {
     const speeding = Boolean(t.speeding) || (parseFloat(t.speed) || 0) > 50;
     const nearBoundary = Boolean(t.near_boundary);
     const left = Boolean(t.left);
+    const stale = Boolean(t.stale);
 
     stateMap[t.taxi_id] = {
       speeding,
       near_boundary: nearBoundary,
       left,
+      stale,
       distance_from_center: t.distance_from_center,
       violation_types: Array.isArray(t.violation_types) ? t.violation_types : [],
     };
 
-    statusMap[t.taxi_id] = speeding ? "speeding" : (left || nearBoundary) ? "alert" : "normal";
+    statusMap[t.taxi_id] = speeding ? "speeding" : (left || nearBoundary) ? "alert" : stale ? "stale" : "normal";
   });
 
   alertsList.forEach(a => {
@@ -705,6 +711,9 @@ function renderDetailPanel() {
   } else if (state.near_boundary) {
     detailViolations.push("near monitored boundary");
   }
+  if (state.stale) {
+    detailViolations.push("stale data");
+  }
 
   box.innerHTML = `
     <div class="detail-head">
@@ -759,6 +768,9 @@ function renderAlerts(alertsList) {
     const speedKey = violationItemKey(taxiId, "SPEEDING");
     const wasSpeeding = violationFirstSeen.has(speedKey);
     if (state.speeding) {
+      if (speed != null) {
+        lastSpeedingSpeedByTaxi.set(taxiId, speed);
+      }
       speedAlertKeepUntil.delete(speedKey);
       const key = violationItemKey(taxiId, "SPEEDING");
       const firstSeen = violationFirstSeen.get(key) ?? timestamp;
@@ -774,7 +786,7 @@ function renderAlerts(alertsList) {
       if (currentNow <= keepUntil) {
         const firstSeen = violationFirstSeen.get(speedKey) ?? timestamp;
         activeKeys.add(speedKey);
-        const alertSpeed = alert.speed != null ? alert.speed : speed;
+        const alertSpeed = lastSpeedingSpeedByTaxi.get(taxiId) ?? alert.speed ?? speed;
         const text = `Taxi ${taxiId} — recent speeding${alertSpeed != null ? " at " + parseFloat(alertSpeed).toFixed(1) + " km/h" : ""}`;
         seenSpeed.set(speedKey, { key: speedKey, taxiId, text, firstSeen, timestamp: firstSeen });
       }
@@ -785,6 +797,7 @@ function renderAlerts(alertsList) {
     if (!activeKeys.has(key)) {
       violationFirstSeen.delete(key);
       speedAlertKeepUntil.delete(key);
+      lastSpeedingSpeedByTaxi.delete(key.split("::")[0]);
       alertPopupShown.delete(key);
     }
   });

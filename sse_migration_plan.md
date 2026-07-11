@@ -29,7 +29,7 @@ Reason:
   - taxi update events after Op5, or
   - the distance stream directly.
 
-	-> Editable choice: [ ] taxi update stream  [ ] distance stream
+	-> Editable choice: [ ] taxi update stream  [x] distance stream
 
 ### 2) Maintain global state
 - Track the current number of active taxis.
@@ -39,7 +39,7 @@ Reason:
 - If needed, track the latest timestamp for the emitted snapshot.
 - Use keyed state with a shared key if the operator must run in parallel but still represent one global view.
 
-	-> Editable choice: [ ] singleton/global key  [ ] operator chain only  [ ] other: __________
+	-> Editable choice: [ ] singleton/global key  [ ] operator chain only  [ ] other: I am not sure, what this means.
 
 ### 3) Decide what “currently driving taxis” means
 - Option A: taxis whose most recent timestamp is within the last hour.
@@ -47,24 +47,25 @@ Reason:
 - Option C: taxis that emitted a distance event recently enough to still count as active.
 
 	-> Recommended default: Option A, because it matches the one-hour cutoff and is simplest to implement and explain.
+	Yes, A pls. Thats what I meant with the one-hour cutoff
 
 ### 4) Emit dashboard snapshots
 - Build a compact JSON payload for the dashboard API.
 - Suggested fields:
-  - `active_taxis`
+  - `nr_active_taxis`
   - `overall_distance`
   - `timestamp`
 - Consider including a per-taxi `last_seen` map internally, even if the dashboard only consumes the summary.
 - Emit on each relevant update, or on a fixed interval if the dashboard should update less frequently.
 
-	-> Editable choice: [ ] on every update  [ ] every 5s  [ ] other: __________
+	-> Editable choice: [ ] on every update  [ ] every 5s  [ ] other: I don't understand what this means.
 
 ### 5) Add a sink or topic for the stats stream
 - Publish the global stats to a dedicated Kafka topic later, after the operator behavior is settled.
 - For now, keep the sink as a follow-up step so the core timestamp-retention logic can be implemented first.
 - When added, let the dashboard API consume that topic and expose it through the stats endpoint and/or SSE.
 
-	-> Editable choice: [ ] new Kafka topic  [ ] reuse existing topic  [ ] other: __________
+	-> Editable choice: [x] new Kafka topic  [ ] reuse existing topic  [ ] other: Only edit the job.py for now.
 
 ### 6) Wire the dashboard API
 - Add in-memory state for the new global stats topic.
@@ -89,3 +90,20 @@ If you want the simplest version first, implement:
 - one new Kafka topic later,
 - one dashboard summary card,
 - no extra history or smoothing logic.
+
+
+
+
+ADDITIONAL: Can we use the redis data storage, if we add a last_seen timestamp?
+
+
+
+
+Todo 
+
+Backend should only send the most recent
+
+taxis speed alerts stay to long
+
+Stale and outside taxis should be discarded.
+

@@ -76,3 +76,6 @@ ok
 - [ ] Outside rule: `left` only, or `left OR distance > 15`? left only should work right?
 - [ ] Counter mode: snapshot-only or cumulative?  snapshot-only
 - [ ] Call cleanup only in SSE loop, or also after each Kafka update? SSE loop
+
+
+What happens if cars show up again after pruning. They should be reintroduced the same as before but they should be deleted from the stale or left count. Therefore we need to keep a list with taxi id's for this. Also consider what happens if a taxi is stale and left the area and one of the two is changed.
