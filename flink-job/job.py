@@ -41,6 +41,7 @@ DISCARD_RADIUS_KM         = 15.0
 FORBIDDEN_CITY_LAT        = 39.9163
 FORBIDDEN_CITY_LON        = 116.3972
 LOCATION_WINDOW_SEC       = 5
+MIN_TIME_BETWEEN_RECORDS_SEC = 25
 
 
 def haversine(loc1, loc2):
@@ -110,17 +111,19 @@ class CalculateSpeedOperator(KeyedProcessFunction):
 
         if prev_lat is not None and prev_ts is not None:
             prev_time  = datetime.fromisoformat(prev_ts)
-            time_hours = (ts - prev_time).total_seconds() / 3600
-            if time_hours > 0:
-                distance_km = haversine((prev_lat, prev_lon), (lat, lon))
-                speed = distance_km / time_hours
-                yield json.dumps({
-                    "taxi_id":   taxi,
-                    "timestamp": record["timestamp"],
-                    "lat":       lat,
-                    "lon":       lon,
-                    "speed":     round(speed, 2)
-                })
+            time_seconds = (ts - prev_time).total_seconds()
+            if time_seconds < MIN_TIME_BETWEEN_RECORDS_SEC:
+                return
+            time_hours = time_seconds / 3600
+            distance_km = haversine((prev_lat, prev_lon), (lat, lon))
+            speed = distance_km / time_hours
+            yield json.dumps({
+                "taxi_id":   taxi,
+                "timestamp": record["timestamp"],
+                "lat":       lat,
+                "lon":       lon,
+                "speed":     round(speed, 2)
+            })
 
         self.last_lat.update(lat)
         self.last_lon.update(lon)

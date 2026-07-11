@@ -163,8 +163,14 @@ async def sse_dashboard_generator(request: Request) -> AsyncGenerator[str, None]
         refresh_taxi_classification(simulated_now)
         update_aggregate_if_needed(wall_clock_now)
 
+        visible_taxis = [
+            taxi
+            for taxi in taxi_state.values()
+            if not taxi.get("stale") and not taxi.get("outside")
+        ]
+
         payload = {
-            "taxis": list(taxi_state.values()),
+            "taxis": visible_taxis,
             "stats": aggregate_state,
             "alerts": alerts[-50:],
             "server_time": int(wall_clock_now),
