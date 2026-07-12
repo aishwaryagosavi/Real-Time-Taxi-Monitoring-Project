@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Real-Time Traffic Monitoring</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23142033'/%3E%3Cpath d='M11 32h42l6 8v7H5v-7z' fill='%23f59e0b'/%3E%3Cpath d='M16 20h32l6 12H10z' fill='%2322c55e'/%3E%3Crect x='17' y='23' width='13' height='6' rx='1.2' fill='%23f8fbff' opacity='.98'/%3E%3Crect x='34' y='23' width='13' height='6' rx='1.2' fill='%23f8fbff' opacity='.98'/%3E%3Ccircle cx='19' cy='44' r='5.6' fill='%230f172a'/%3E%3Ccircle cx='45' cy='44' r='5.6' fill='%230f172a'/%3E%3Ccircle cx='19' cy='44' r='2.5' fill='%23f8fbff'/%3E%3Ccircle cx='45' cy='44' r='2.5' fill='%23f8fbff'/%3E%3Cpath d='M28 29h8' stroke='%23f8fbff' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+
+<!-- Marker clustering plugin -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f5f7fb;
+    --panel: rgba(255, 255, 255, 0.92);
+    --panel-border: rgba(148, 163, 184, 0.25);
+    --text: #142033;
+    --muted: #64748b;
+    --blue: #3b82f6;
+    --red: #ef4444;
+    --amber: #f59e0b;
+    --green: #22c55e;
+  }
+
+  body {
+    font-family: Arial, sans-serif;
+    background:
+      radial-gradient(circle at top left, rgba(59, 130, 246, 0.10), transparent 28%),
+      radial-gradient(circle at top right, rgba(245, 158, 11, 0.10), transparent 24%),
+      linear-gradient(180deg, #f8fbff 0%, var(--bg) 100%);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(10px);
+    flex-shrink: 0;
+  }
+  .header h1 { font-size: 18px; font-weight: 700; color: var(--text); }
+  .header-right { display: flex; align-items: center; gap: 16px; }
+  .header-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+  .header-meta { font-size: 12px; color: var(--muted); }
+  .header-sim-time { font-size: 12px; color: var(--muted); }
+  .header-sim-time strong { color: var(--text); font-weight: 700; }
+  #last-updated { font-weight: 700; color: #334155; }
+  #data-delay { margin-left: 4px; color: #94a3b8; }
+  #data-delay.stale { color: var(--red); font-weight: 700; }
+
+  .main { flex: 1; display: flex; min-height: 0; }
+
+  .map-wrap { flex: 1; position: relative; min-width: 0; }
+  #map { position: absolute; inset: 0; }
+
+  .filter-bar {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 500; display: flex; gap: 4px;
+    background: rgba(255,255,255,0.96); border-radius: 999px; padding: 5px;
+    border: 1px solid var(--panel-border);
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.10);
+  }
+  .filter-btn {
+    border: none; background: transparent; color: #475569;
+    padding: 7px 14px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  }
+  .filter-btn:hover { background: #f1f5f9; }
+  .filter-btn.active { background: #0f172a; color: #fff; }
+
+  .map-legend {
+    position: absolute; top: 12px; right: 12px; z-index: 500;
+    background: rgba(255,255,255,0.96); border-radius: 14px;
+    padding: 10px 12px; font-size: 12px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.10);
+    border: 1px solid var(--panel-border);
+    min-width: 170px;
+  }
+  .map-legend div { display: flex; align-items: center; margin: 5px 0; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; flex-shrink: 0; }
+
+  .alert-toast-stack {
+    position: fixed;
+    top: 68px;
+    left: 20px;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .alert-toast {
+    min-width: 260px;
+    max-width: 340px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(239, 68, 68, 0.22);
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+    color: var(--text);
+    pointer-events: auto;
+    animation: toast-in 180ms ease-out;
+  }
+  .alert-toast.alert-toast-speeding { border-left: 4px solid var(--red); }
+  .alert-toast.alert-toast-area { border-left: 4px solid var(--amber); }
+  .alert-toast-title { font-size: 12px; font-weight: 800; letter-spacing: .03em; text-transform: uppercase; margin-bottom: 4px; }
+  .alert-toast-body { font-size: 13px; line-height: 1.45; color: #334155; }
+  .alert-toast-time { margin-top: 6px; font-size: 11px; color: #94a3b8; }
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .sidebar {
+    width: 330px; flex-shrink: 0; border-left: 1px solid var(--panel-border);
+    display: flex; flex-direction: column; min-height: 0; background: rgba(255,255,255,0.88);
+    backdrop-filter: blur(8px);
+  }
+  .sidebar-section { padding: 14px 18px; border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
+
+  .stats-section { flex-shrink: 0; }
+  .stats-row { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .stats-row:last-child { margin-bottom: 0; }
+  .stats-row-stack { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .stats-label-group { display: flex; flex-direction: column; gap: 2px; }
+  .stats-subline { font-size: 11px; line-height: 1.2; color: #94a3b8; }
+
+  .taxi-list-section { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #taxi-search {
+    width: 100%; padding: 8px 10px; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 10px;
+    font-size: 13px; margin-top: 8px; outline: none;
+  }
+  #taxi-search:focus { border-color: rgba(59, 130, 246, 0.65); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12); }
+  #taxi-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin-top: 8px; }
+  .taxi-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 8px;
+    border-radius: 10px; cursor: pointer; font-size: 13px;
+  }
+  .taxi-row:hover { background: #f8fafc; }
+  .taxi-row.selected { background: rgba(59, 130, 246, 0.10); }
+  .row-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .row-id { flex: 1; font-weight: 700; }
+  .row-speed { color: #64748b; font-size: 12px; }
+
+  .taxi-detail-section { flex-shrink: 0; min-height: 150px; }
+  .detail-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: 10px; }
+  #detail-close { border: none; background: none; font-size: 18px; cursor: pointer; color: #94a3b8; line-height: 1; }
+  #detail-close:hover { color: #334155; }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 13px; }
+  .detail-grid > div > div:last-child { font-weight: 700; margin-top: 2px; }
+  .detail-alert {
+    margin-top: 10px; padding: 8px 10px; background: #fff7ed;
+    border: 1px solid #fed7aa; border-radius: 10px; font-size: 12px; color: #9a3412;
+  }
+
+  .section-label  { font-size: 12px; color: #64748b; margin-bottom: 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .section-value  { font-size: 22px; font-weight: 800; color: var(--text); }
+  .section-title  { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+
+  .bottom-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-top: 1px solid var(--panel-border);
+    flex-shrink: 0;
+    background: rgba(255,255,255,0.90);
+    backdrop-filter: blur(8px);
+  }
+  .bottom-section { padding: 12px 20px; }
+  .bottom-section:not(:last-child) { border-right: 1px solid rgba(148, 163, 184, 0.18); }
+
+  .alert-list { list-style: disc; padding-left: 18px; max-height: 90px; min-height: 0; overflow-y: auto; }
+  .alert-list li { font-size: 12px; color: #334155; line-height: 1.7; border-radius: 8px; padding: 2px 6px; margin-left: -6px; transition: background-color .25s, box-shadow .25s, color .25s, transform .25s; cursor: default; }
+  .alert-row { display: flex; flex-direction: column; gap: 1px; }
+  .alert-text { display: block; }
+  .alert-time { display: block; font-size: 11px; color: #64748b; }
+  .alert-list li.is-linked { background: rgba(59, 130, 246, 0.10); box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.25); color: #1d4ed8; transform: translateX(2px); }
+  .alert-list li.is-linked::marker { color: var(--blue); }
+  .empty-note { font-size: 12px; color: #94a3b8; }
+
+  .dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    margin-right: 5px;
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: .4; }
+  }
+
+  /* Custom cluster bubble styling to match the app's palette */
+  .taxi-cluster {
+    display: flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: rgba(15, 23, 42, 0.9);
+    color: #fff; font-weight: 700; font-size: 13px;
+    border: 2px solid #fff;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35);
+  }
+  .taxi-cluster.has-speeding { background: rgba(239, 68, 68, 0.92); }
+  .taxi-cluster.has-alert:not(.has-speeding) { background: rgba(245, 158, 11, 0.92); }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Real-Time Traffic Monitoring</h1>
+  <div class="header-right">
+    <div class="header-stack">
+      <div class="header-sim-time">Simulated time <strong id="simulated-time">—</strong></div>
+      <div class="header-meta">
+        <span class="dot"></span>Live &nbsp;·&nbsp; Updated <span id="last-updated">—</span><span id="data-delay"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="main">
+  <div class="map-wrap">
+    <div id="map"></div>
+
+    <div class="filter-bar">
+      <button class="filter-btn active" data-filter="all">All</button>
+      <button class="filter-btn" data-filter="speeding">Speeding</button>
+      <button class="filter-btn" data-filter="alert">Area alert</button>
+      <button class="filter-btn" data-filter="normal">Normal</button>
+    </div>
+
+    <div class="map-legend">
+      <div><span class="legend-dot" style="background:#ef4444"></span>Speeding (&gt;50 km/h)</div>
+      <div><span class="legend-dot" style="background:#f59e0b"></span>Area alert</div>
+      <div><span class="legend-dot" style="background:#22c55e"></span>Normal</div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-section stats-section">
+      <div class="stats-row stats-row-stack">
+        <div class="stats-label-group">
+          <span class="section-label">Active taxis</span>
+          <span class="section-value" id="stat-taxis" style="font-size:16px">—</span>
+          <div class="stats-subline" id="stat-taxi-breakdown"></div>
+        </div>
+      </div>
+      <div class="stats-row">
+        <span class="section-label">Total fleet distance</span>
+        <span class="section-value" id="stat-dist" style="font-size:16px">—</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section taxi-list-section">
+      <div class="section-title">Taxi list</div>
+      <input id="taxi-search" type="text" placeholder="Search taxi ID..." />
+      <ul id="taxi-list">
+        <li class="empty-note" style="list-style:none">Waiting for data...</li>
+      </ul>
+    </div>
+
+    <div class="sidebar-section taxi-detail-section" id="taxi-detail">
+      <div class="empty-note">Select a taxi on the map or in the list to see its details and route.</div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-bar">
+  <div class="bottom-section">
+    <div class="section-title">Active area violations</div>
+    <ul class="alert-list" id="list-zone">
+      <li class="empty-note" style="list-style:none;padding-left:0">No violations</li>
+    </ul>
+  </div>
+  <div class="bottom-section">
+    <div class="section-title">Active speeding incidents</div>
+    <ul class="alert-list" id="list-speed">
+      <li class="empty-note" style="list-style:none;padding-left:0">No incidents</li>
+    </ul>
+  </div>
+</div>
+
+<div id="alert-toast-stack" class="alert-toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+<script>
+const map = L.map("map", { zoomControl: true }).setView([39.9163, 116.3972], 11);
+
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  attribution: "© OpenStreetMap contributors © CARTO",
+  maxZoom: 18,
+}).addTo(map);
+
+L.control.scale({ position: "bottomleft", metric: true, imperial: false }).addTo(map);
+
+L.circle([39.9163, 116.3972], {
+  radius: 10000,
+  color: "#3b82f6", weight: 1.5, dashArray: "5,5",
+  fillColor: "#3b82f6", fillOpacity: 0.04,
+}).addTo(map);
+
+L.circle([39.9163, 116.3972], {
+  radius: 15000,
+  color: "#ef4444", weight: 1.5, dashArray: "4,4",
+  fillColor: "#ef4444", fillOpacity: 0.03,
+}).addTo(map);
+
+L.marker([39.9163, 116.3972], {
+  icon: L.divIcon({
+    className: "",
+    html: "<span style='display:inline-block;font-size:11px;color:#334155;white-space:nowrap;transform:translate(-50%, -50%);'>Forbidden City</span>",
+    iconAnchor: [0, 0],
+  }),
+}).addTo(map);
+
+/* ---------------------------------------------------------------------
+   MARKER CLUSTERING
+   - Individual taxi markers are added to this cluster group instead of
+     directly to the map.
+   - disableClusteringAtZoom keeps clustering off once you're zoomed in
+     enough to want per-taxi orientation/status again.
+   - The iconCreateFunction colors the cluster bubble red/amber if any
+     taxi inside it is speeding/alerting, so problems stay visible even
+     while clustered.
+--------------------------------------------------------------------- */
+const markerClusterGroup = L.markerClusterGroup({
+  maxClusterRadius: 60,
+  disableClusteringAtZoom: 15,
+  spiderfyOnMaxZoom: true,
+  showCoverageOnHover: false,
+  zoomToBoundsOnClick: true,
+  iconCreateFunction: function (cluster) {
+    const childMarkers = cluster.getAllChildMarkers();
+    const hasSpeeding = childMarkers.some(m => m._status === "speeding");
+    const hasAlert = childMarkers.some(m => m._status === "alert");
+    const cls = "taxi-cluster" + (hasSpeeding ? " has-speeding" : hasAlert ? " has-alert" : "");
+    return L.divIcon({
+      html: `<div class="${cls}">${cluster.getChildCount()}</div>`,
+      className: "",
+      iconSize: [40, 40],
+    });
+  },
+});
+map.addLayer(markerClusterGroup);
+
+const markers = {};
+const taxiTrails = {};
+const bearings = {};
+const latestTaxisById = {};
+const latestAlertByTaxi = {};
+const violationFirstSeen = new Map();
+const speedAlertKeepUntil = new Map();
+const lastSpeedingSpeedByTaxi = new Map();
+const alertPopupShown = new Map();
+let lastStatusMap = {};
+let violationStateByTaxi = {};
+let selectedTaxiId = null;
+let trailLine = null;
+let activeFilter = "all";
+const SPEED_ALERT_RETENTION_MS = 5 * 60 * 1000;
+
+function statusColor(status) {
+  if (status === "speeding") return "#ef4444";
+  if (status === "alert") return "#f59e0b";
+  if (status === "stale") return "#64748b";
+  return "#22c55e";
+}
+
+function calcBearing(lat1, lon1, lat2, lon2) {
+  const toRad = d => (d * Math.PI) / 180;
+  const toDeg = r => (r * 180) / Math.PI;
+  const dLon = toRad(lon2 - lon1);
+  const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function taxiCarIcon(status, selected, bearing) {
+  const color = statusColor(status);
+  const size = selected ? 30 : 22;
+  const glow = selected
+    ? "filter:drop-shadow(0 0 4px rgba(59,130,246,0.95)) drop-shadow(0 0 2px rgba(59,130,246,0.95));"
+    : "filter:drop-shadow(0 1px 2px rgba(0,0,0,0.35));";
+  const html = `
+    <div style="width:${size}px;height:${size}px;${glow}">
+      <svg width="${size}" height="${size}" viewBox="0 0 24 24"
+           style="transform:rotate(${bearing}deg);transform-origin:50% 50%;">
+        <rect x="6" y="2" width="12" height="20" rx="5" fill="${color}" stroke="#ffffff" stroke-width="1.6"/>
+        <rect x="8.5" y="4.3" width="7" height="4.4" rx="1.2" fill="#ffffff" opacity="0.92"/>
+        <rect x="8.5" y="15.3" width="7" height="4.4" rx="1.2" fill="#ffffff" opacity="0.92"/>
+        <rect x="9" y="10" width="6" height="3" rx="1" fill="#111111" opacity="0.55"/>
+      </svg>
+    </div>`;
+  return L.divIcon({
+    className: "",
+    html,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
+}
+
+function computeStatuses(taxis, alertsList) {
+  const statusMap = {};
+  const stateMap = {};
+  taxis.forEach(t => {
+    const speeding = Boolean(t.speeding) || (parseFloat(t.speed) || 0) > 50;
+    const nearBoundary = Boolean(t.near_boundary);
+    const left = Boolean(t.left);
+    const stale = Boolean(t.stale);
+
+    stateMap[t.taxi_id] = {
+      speeding,
+      near_boundary: nearBoundary,
+      left,
+      stale,
+      distance_from_center: t.distance_from_center,
+      violation_types: Array.isArray(t.violation_types) ? t.violation_types : [],
+    };
+
+    statusMap[t.taxi_id] = speeding ? "speeding" : (left || nearBoundary) ? "alert" : stale ? "stale" : "normal";
+  });
+
+  alertsList.forEach(a => {
+    latestAlertByTaxi[a.taxi_id] = a;
+  });
+
+  violationStateByTaxi = stateMap;
+
+  return statusMap;
+}
+
+function parseTaxiTimestamp(rawTimestamp) {
+  if (rawTimestamp == null || rawTimestamp === "") return null;
+
+  if (typeof rawTimestamp === "number") {
+    const numericDate = new Date(rawTimestamp < 1e12 ? rawTimestamp * 1000 : rawTimestamp);
+    return Number.isNaN(numericDate.getTime()) ? null : numericDate;
+  }
+
+  const text = String(rawTimestamp).trim();
+  if (!text) return null;
+
+  const numericValue = Number(text);
+  if (!Number.isNaN(numericValue) && text.match(/^\d+$/)) {
+    const numericDate = new Date(numericValue < 1e12 ? numericValue * 1000 : numericValue);
+    return Number.isNaN(numericDate.getTime()) ? null : numericDate;
+  }
+
+  const normalizedText = text.includes("T") ? text : text.replace(" ", "T");
+  const parsedDate = new Date(normalizedText);
+  return Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
+}
+
+function formatSimulatedTime(rawTimestamp) {
+  const date = parseTaxiTimestamp(rawTimestamp);
+  if (!date) return "—";
+
+  return date.toLocaleString([], {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function upsertMarker(t, status) {
+  const lat = parseFloat(t.lat);
+  const lon = parseFloat(t.lon);
+  if (isNaN(lat) || isNaN(lon)) return;
+
+  const trail = taxiTrails[t.taxi_id] || (taxiTrails[t.taxi_id] = []);
+  const last = trail[trail.length - 1];
+  if (!last || last[0] !== lat || last[1] !== lon) {
+    if (last) {
+      const newBearing = calcBearing(last[0], last[1], lat, lon);
+      bearings[t.taxi_id] = newBearing;
+    }
+    trail.push([lat, lon]);
+    if (trail.length > 30) trail.shift();
+  }
+  const bearing = bearings[t.taxi_id] || 0;
+
+  const spd  = parseFloat(t.speed) || 0;
+  const dist = parseFloat(t.overall_distance) || 0;
+  const avg  = parseFloat(t.average_speed) || 0;
+  const selected = t.taxi_id === selectedTaxiId;
+
+  const tip = `<b>Taxi ${t.taxi_id}</b><br>
+    Status: ${status}<br>
+    Speed: ${spd.toFixed(1)} km/h<br>
+    Avg speed: ${avg.toFixed(1)} km/h<br>
+    Distance: ${dist.toFixed(2)} km<br>
+    ${t.timestamp ? "Time: " + t.timestamp : ""}`;
+
+  const icon = taxiCarIcon(status, selected, bearing);
+
+  if (markers[t.taxi_id]) {
+    markers[t.taxi_id].setLatLng([lat, lon]);
+    markers[t.taxi_id].setIcon(icon);
+    markers[t.taxi_id].bindTooltip(tip, { sticky: true });
+    markers[t.taxi_id]._status = status;
+    // Cluster group needs to know a child marker moved/changed status
+    // so it can recompute cluster bounds and re-render the bubble icon.
+    markerClusterGroup.refreshClusters(markers[t.taxi_id]);
+  } else {
+    const marker = L.marker([lat, lon], { icon })
+      .bindTooltip(tip, { sticky: true })
+      .on("click", () => selectTaxi(t.taxi_id));
+    marker._status = status;
+    markers[t.taxi_id] = marker;
+    markerClusterGroup.addLayer(marker);
+  }
+
+  applyFilterToMarker(t.taxi_id);
+
+  if (selected) updateTrailLine(t.taxi_id);
+}
+
+function applyFilterToMarker(id) {
+  const marker = markers[id];
+  if (!marker) return;
+  const visible = activeFilter === "all" || marker._status === activeFilter;
+  // Filtering with clustering: add/remove from the cluster group entirely,
+  // since setOpacity doesn't play well with clustered markers.
+  const inGroup = markerClusterGroup.hasLayer(marker);
+  if (visible && !inGroup) {
+    markerClusterGroup.addLayer(marker);
+  } else if (!visible && inGroup) {
+    markerClusterGroup.removeLayer(marker);
+  }
+}
+
+function applyFilters() {
+  Object.keys(markers).forEach(applyFilterToMarker);
+}
+
+function removeStaleMarkers(activeTaxiIds) {
+  const activeSet = new Set(activeTaxiIds);
+  Object.keys(markers).forEach(id => {
+    if (!activeSet.has(id)) {
+      markerClusterGroup.removeLayer(markers[id]);
+      delete markers[id];
+      delete taxiTrails[id];
+      if (id === selectedTaxiId) deselectTaxi();
+    }
+  });
+}
+
+function updateTrailLine(id) {
+  if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
+  const trail = taxiTrails[id];
+  if (trail && trail.length > 1) {
+    trailLine = L.polyline(trail, { color: "#3b82f6", weight: 3, opacity: 0.7, dashArray: "4,4" }).addTo(map);
+  }
+}
+
+function selectTaxi(id) {
+  selectedTaxiId = id;
+  if (markers[id]) {
+    // If the marker is currently absorbed into a cluster bubble,
+    // zoomToShowLayer will zoom/spiderfy until it's visible, then pan to it.
+    markerClusterGroup.zoomToShowLayer(markers[id], () => {
+      map.panTo(markers[id].getLatLng());
+    });
+  }
+  updateTrailLine(id);
+  Object.keys(markers).forEach(mid => {
+    markers[mid].setIcon(taxiCarIcon(markers[mid]._status, mid === selectedTaxiId, bearings[mid] || 0));
+  });
+  renderDetailPanel();
+  highlightListRow();
+}
+
+function deselectTaxi() {
+  selectedTaxiId = null;
+  if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
+  renderDetailPanel();
+  highlightListRow();
+  highlightLinkedViolations();
+}
+
+function highlightListRow() {
+  document.querySelectorAll(".taxi-row").forEach(row => {
+    row.classList.toggle("selected", row.dataset.taxiId === selectedTaxiId);
+  });
+}
+
+function highlightLinkedViolations() {
+  document.querySelectorAll(".alert-list li[data-taxi-id]").forEach(row => {
+    const linked = selectedTaxiId && row.dataset.taxiId === selectedTaxiId;
+    row.classList.toggle("is-linked", Boolean(linked));
+  });
+}
+
+function violationItemKey(taxiId, type) {
+  return `${taxiId}::${type}`;
+}
+
+function showAlertPopup(alert) {
+  const stack = document.getElementById("alert-toast-stack");
+  if (!stack || !alert) return;
+
+  const types = Array.isArray(alert.alerts) ? alert.alerts : [];
+  const isSpeeding = types.includes("SPEEDING") || Boolean(alert.speeding);
+  const title = isSpeeding ? "Speeding alert" : "Area alert";
+  const body = `Taxi ${alert.taxi_id} ${isSpeeding ? "is speeding" : (alert.left ? "left the monitored area" : "is near the boundary")}`;
+  const timeLabel = alert.timestamp ? new Date(parseTaxiTimestamp(alert.timestamp)?.getTime() || Date.now()).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  }) : "now";
+
+  const toast = document.createElement("div");
+  toast.className = `alert-toast ${isSpeeding ? "alert-toast-speeding" : "alert-toast-area"}`;
+  toast.innerHTML = `
+    <div class="alert-toast-title">${title}</div>
+    <div class="alert-toast-body">${body}${types.length ? ` · ${types.join(", ")}` : ""}</div>
+    <div class="alert-toast-time">${timeLabel}</div>
+  `;
+  stack.appendChild(toast);
+
+  window.setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transform = "translateY(-8px)";
+    window.setTimeout(() => toast.remove(), 180);
+  }, 4200);
+}
+
+function maybeShowRecentAlertPopup(alert, firstSeen) {
+  if (!alert || !firstSeen) return false;
+
+  const ageMs = currentSimulatedTimeMs - firstSeen;
+  if (ageMs < 0 || ageMs > 3000) return false;
+
+  const popupKey = `${alert.taxi_id || ""}::${Array.isArray(alert.alerts) ? alert.alerts.join(",") : "alert"}`;
+  const lastShown = alertPopupShown.get(popupKey);
+  if (lastShown === firstSeen) return false;
+  alertPopupShown.set(popupKey, firstSeen);
+
+  showAlertPopup(alert);
+  return true;
+}
+
+function renderTaxiList(taxis, statusMap) {
+  const query = document.getElementById("taxi-search").value.trim().toLowerCase();
+  const ul = document.getElementById("taxi-list");
+  const sorted = [...taxis].sort((a, b) => {
+    const timeA = parseTaxiTimestamp(a.timestamp)?.getTime() ?? 0;
+    const timeB = parseTaxiTimestamp(b.timestamp)?.getTime() ?? 0;
+
+    if (timeA !== timeB) return timeB - timeA;
+    return String(a.taxi_id).localeCompare(String(b.taxi_id));
+  });
+  const filtered = query ? sorted.filter(t => String(t.taxi_id).toLowerCase().includes(query)) : sorted;
+
+  if (filtered.length === 0) {
+    ul.innerHTML = `<li class="empty-note" style="list-style:none">No taxis found</li>`;
+    return;
+  }
+
+  ul.innerHTML = "";
+  filtered.forEach(t => {
+    const status = statusMap[t.taxi_id] || "normal";
+    const li = document.createElement("li");
+    li.className = "taxi-row" + (t.taxi_id === selectedTaxiId ? " selected" : "");
+    li.dataset.taxiId = t.taxi_id;
+    li.innerHTML = `<span class="row-dot" style="background:${statusColor(status)}"></span>
+      <span class="row-id">${t.taxi_id}</span>
+      <span class="row-speed">${(parseFloat(t.speed) || 0).toFixed(0)} km/h</span>`;
+    li.addEventListener("click", () => selectTaxi(t.taxi_id));
+    ul.appendChild(li);
+  });
+}
+
+document.getElementById("taxi-search").addEventListener("input", () => {
+  renderTaxiList(Object.values(latestTaxisById), lastStatusMap);
+});
+
+function renderDetailPanel() {
+  const box = document.getElementById("taxi-detail");
+  const t = selectedTaxiId ? latestTaxisById[selectedTaxiId] : null;
+
+  if (!t) {
+    box.innerHTML = `<div class="empty-note">Select a taxi on the map or in the list to see its details and route.</div>`;
+    return;
+  }
+
+  const spd  = parseFloat(t.speed) || 0;
+  const avg  = parseFloat(t.average_speed) || 0;
+  const dist = parseFloat(t.overall_distance) || 0;
+  const state = violationStateByTaxi[t.taxi_id] || {};
+  const alert = latestAlertByTaxi[t.taxi_id];
+  const detailViolations = [];
+  if (state.speeding || spd > 50) detailViolations.push(`speeding at ${spd.toFixed(1)} km/h`);
+  if (state.left) {
+    detailViolations.push("left monitored area");
+  } else if (state.near_boundary) {
+    detailViolations.push("near monitored boundary");
+  }
+  if (state.stale) {
+    detailViolations.push("stale data");
+  }
+
+  box.innerHTML = `
+    <div class="detail-head">
+      <span>Taxi ${t.taxi_id}</span>
+      <button id="detail-close" title="Deselect">×</button>
+    </div>
+    <div class="detail-grid">
+      <div><span class="section-label">Speed</span><div>${spd.toFixed(1)} km/h</div></div>
+      <div><span class="section-label">Avg speed</span><div>${avg.toFixed(1)} km/h</div></div>
+      <div><span class="section-label">Distance</span><div>${dist.toFixed(2)} km</div></div>
+      <div><span class="section-label">Last seen</span><div>${t.timestamp || "—"}</div></div>
+    </div>
+    ${detailViolations.length ? `<div class="detail-alert">⚠ ${detailViolations.join(" · ")}${alert && alert.distance_from_center != null ? " — " + parseFloat(alert.distance_from_center).toFixed(1) + " km from center" : ""}</div>` : ""}
+  `;
+  document.getElementById("detail-close").addEventListener("click", deselectTaxi);
+      highlightLinkedViolations();
+}
+
+document.querySelectorAll(".filter-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeFilter = btn.dataset.filter;
+    applyFilters();
+  });
+});
+
+function renderAlerts(alertsList) {
+  const seenZone  = new Map();
+  const seenSpeed = new Map();
+  const activeKeys = new Set();
+  const currentNow = currentSimulatedTimeMs;
+
+  Object.entries(violationStateByTaxi).forEach(([taxiId, state]) => {
+    const taxi = latestTaxisById[taxiId] || {};
+    const alert = latestAlertByTaxi[taxiId] || {};
+    const timestamp = parseTaxiTimestamp(alert.timestamp || taxi.timestamp)?.getTime() ?? currentNow;
+    const distance = alert.distance_from_center != null ? alert.distance_from_center : taxi.distance_from_center;
+    const speed = taxi.speed;
+
+    if (state.left || state.near_boundary) {
+      const key = violationItemKey(taxiId, "AREA");
+      const firstSeen = violationFirstSeen.get(key) ?? timestamp;
+      violationFirstSeen.set(key, firstSeen);
+      activeKeys.add(key);
+      const label = state.left ? "left monitored area" : "near area boundary";
+      const text = `Taxi ${taxiId} — ${label}${distance != null ? " (" + parseFloat(distance).toFixed(1) + " km from center)" : ""}`;
+      seenZone.set(key, { key, taxiId, text, firstSeen, timestamp: firstSeen });
+      maybeShowRecentAlertPopup({ ...alert, taxi_id: taxiId, alerts: state.left ? ["AREA_EXIT"] : ["AREA_WARNING"] }, firstSeen);
+    }
+
+    const speedKey = violationItemKey(taxiId, "SPEEDING");
+    const wasSpeeding = violationFirstSeen.has(speedKey);
+    if (state.speeding) {
+      if (speed != null) {
+        lastSpeedingSpeedByTaxi.set(taxiId, speed);
+      }
+      speedAlertKeepUntil.delete(speedKey);
+      const key = violationItemKey(taxiId, "SPEEDING");
+      const firstSeen = violationFirstSeen.get(key) ?? timestamp;
+      violationFirstSeen.set(key, firstSeen);
+      activeKeys.add(key);
+      const text = `Taxi ${taxiId} — speeding${speed != null ? " at " + parseFloat(speed).toFixed(1) + " km/h" : ""}`;
+      seenSpeed.set(key, { key, taxiId, text, firstSeen, timestamp: firstSeen });
+      maybeShowRecentAlertPopup({ ...alert, taxi_id: taxiId, alerts: ["SPEEDING"], speeding: true }, firstSeen);
+    } else if (wasSpeeding) {
+      const keepUntil = speedAlertKeepUntil.get(speedKey) ?? (currentNow + SPEED_ALERT_RETENTION_MS);
+      speedAlertKeepUntil.set(speedKey, keepUntil);
+
+      if (currentNow <= keepUntil) {
+        const firstSeen = violationFirstSeen.get(speedKey) ?? timestamp;
+        activeKeys.add(speedKey);
+        const alertSpeed = lastSpeedingSpeedByTaxi.get(taxiId) ?? alert.speed ?? speed;
+        const text = `Taxi ${taxiId} — recent speeding${alertSpeed != null ? " at " + parseFloat(alertSpeed).toFixed(1) + " km/h" : ""}`;
+        seenSpeed.set(speedKey, { key: speedKey, taxiId, text, firstSeen, timestamp: firstSeen });
+      }
+    }
+  });
+
+  Array.from(violationFirstSeen.keys()).forEach(key => {
+    if (!activeKeys.has(key)) {
+      violationFirstSeen.delete(key);
+      speedAlertKeepUntil.delete(key);
+      lastSpeedingSpeedByTaxi.delete(key.split("::")[0]);
+      alertPopupShown.delete(key);
+    }
+  });
+
+  fillList("list-zone",  [...seenZone.values()],  "No active violations");
+  fillList("list-speed", [...seenSpeed.values()], "No active incidents");
+  highlightLinkedViolations();
+}
+
+function fillList(elementId, items, emptyMsg) {
+  const ul = document.getElementById(elementId);
+  const sorted = [...items].sort((a, b) => {
+    const timeA = a.firstSeen || 0;
+    const timeB = b.firstSeen || 0;
+    if (timeA !== timeB) return timeB - timeA;
+    return String(a.key).localeCompare(String(b.key));
+  });
+
+  if (sorted.length === 0) {
+    ul.innerHTML = `<li class="empty-note" style="list-style:none;padding-left:0">${emptyMsg}</li>`;
+    return;
+  }
+  ul.innerHTML = "";
+  sorted.forEach(item => {
+    const li = document.createElement("li");
+    li.className = "alert-row";
+    if (item.taxiId != null) {
+      li.dataset.taxiId = String(item.taxiId);
+      li.style.cursor = "pointer";
+      li.addEventListener("click", () => selectTaxi(String(item.taxiId)));
+    }
+    const timeLabel = item.firstSeen ? new Date(item.firstSeen).toLocaleString([], {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }) : "—";
+    li.innerHTML = `<span class="alert-text">${item.text}</span><span class="alert-time">First seen ${timeLabel}</span>`;
+    if (selectedTaxiId && item.taxiId != null && String(item.taxiId) === String(selectedTaxiId)) {
+      li.classList.add("is-linked");
+    }
+    ul.appendChild(li);
+  });
+}
+
+function updateHeaderStatus(payload) {
+  const stats = payload.stats || {};
+  document.getElementById("stat-taxis").textContent = stats.active_taxis ?? "—";
+  document.getElementById("stat-taxi-breakdown").textContent =
+    `stale ${stats.stale_taxis ?? 0} · outside ${stats.outside_taxis ?? 0}`;
+  document.getElementById("stat-dist").textContent =
+    stats.total_distance != null ? stats.total_distance.toFixed(2) + " km" : "—";
+
+  const sampleTaxi = (payload.taxis || []).find(t => t && t.timestamp) || Object.values(latestTaxisById).find(t => t && t.timestamp);
+  document.getElementById("simulated-time").textContent = sampleTaxi ? formatSimulatedTime(sampleTaxi.timestamp) : "—";
+
+  const lastUpdated = stats.last_updated || payload.server_time;
+  document.getElementById("last-updated").textContent =
+    lastUpdated ? new Date(lastUpdated * 1000).toLocaleTimeString() : "—";
+
+  const delayEl = document.getElementById("data-delay");
+  if (lastUpdated) {
+    const delaySec = Math.max(0, Math.round(Date.now() / 1000 - lastUpdated));
+    delayEl.textContent = ` (${delaySec}s ago)`;
+    delayEl.classList.toggle("stale", delaySec > 15);
+  } else {
+    delayEl.textContent = "";
+    delayEl.classList.remove("stale");
+  }
+}
+
+let currentSimulatedTimeMs = 0;
+
+function applySnapshot(payload) {
+  const taxis = payload.taxis || [];
+  const alerts = payload.alerts || [];
+
+  const simulatedTimes = taxis
+    .map(t => parseTaxiTimestamp(t.timestamp)?.getTime())
+    .filter(time => Number.isFinite(time));
+  currentSimulatedTimeMs = simulatedTimes.length ? Math.max(...simulatedTimes) : currentSimulatedTimeMs;
+
+  Object.keys(latestTaxisById).forEach(k => delete latestTaxisById[k]);
+  taxis.forEach(t => { latestTaxisById[t.taxi_id] = t; });
+
+  const statusMap = computeStatuses(taxis, alerts);
+  lastStatusMap = statusMap;
+
+  updateHeaderStatus(payload);
+
+  taxis.forEach(t => upsertMarker(t, statusMap[t.taxi_id] || "normal"));
+  removeStaleMarkers(taxis.map(t => t.taxi_id));
+
+  renderTaxiList(taxis, statusMap);
+  renderDetailPanel();
+
+  renderAlerts(alerts);
+  highlightListRow();
+}
+
+function connectSSE() {
+  const dot = document.querySelector(".dot");
+  const es = new EventSource("/api/stream/dashboard");
+
+  es.onopen = () => {
+    dot.style.background = "#22c55e";
+  };
+
+  es.onmessage = ev => {
+    try {
+      const payload = JSON.parse(ev.data);
+      applySnapshot(payload);
+    } catch (err) {
+      console.error("Failed to parse SSE payload", err);
+    }
+  };
+
+  es.onerror = err => {
+    console.error("SSE error", err);
+    dot.style.background = "#f59e0b";
+  };
+
+  return es;
+}
+
+const sse = connectSSE();
+</script>
+</body>
+</html>
